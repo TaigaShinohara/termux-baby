@@ -6,10 +6,11 @@ import androidx.annotation.Nullable;
 import com.termux.shared.termux.TermuxConstants;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -268,9 +269,17 @@ public final class BabyShellDefaults {
 
     @Nullable
     private static String readSmallFile(@NonNull File file) {
-        try {
-            if (file.length() > 256 * 1024) return null;
-            return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        final int maxBytes = 256 * 1024;
+        if (!file.isFile() || file.length() > maxBytes) return null;
+        try (FileInputStream input = new FileInputStream(file);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (count > maxBytes - output.size()) return null;
+                output.write(buffer, 0, count);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             return null;
         }

@@ -33,6 +33,7 @@ public class TermuxSession {
 
     private final TerminalSession mTerminalSession;
     private final ExecutionCommand mExecutionCommand;
+    private boolean retainTranscriptOnExit;
     private final TermuxSessionClient mTermuxSessionClient;
     private final boolean mSetStdoutOnExit;
 
@@ -274,6 +275,14 @@ public class TermuxSession {
 
     public TerminalSession getTerminalSession() {
         return mTerminalSession;
+    }
+
+    public boolean shouldRetainTranscriptOnExit() {
+        return retainTranscriptOnExit;
+    }
+
+    public void setRetainTranscriptOnExit() {
+        retainTranscriptOnExit = true;
     }
 
     public ExecutionCommand getExecutionCommand() {

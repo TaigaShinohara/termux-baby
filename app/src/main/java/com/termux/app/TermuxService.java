@@ -19,6 +19,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.baby.BabyRunSessionRegistry;
+import com.termux.app.baby.BabyRunSessions;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
 import com.termux.app.terminal.TermuxTerminalSessionServiceClient;
@@ -107,6 +109,16 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     private static final String LOG_TAG = "TermuxService";
 
+    private BabyRunSessions babyRunSessions;
+    private boolean babyRunsActive;
+    private final BabyRunSessionRegistry.Listener babyRunListener = () -> {
+        boolean running = babyRunSessions.getRegistry().hasRunning();
+        if (running != babyRunsActive) {
+            babyRunsActive = running;
+            updateNotification();
+        }
+    };
+
     @Override
     public void onCreate() {
         Logger.logVerbose(LOG_TAG, "onCreate");
@@ -116,6 +128,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mProperties = TermuxAppSharedProperties.getProperties();
 
         mShellManager = TermuxShellManager.getShellManager();
+        babyRunSessions = ((TermuxApplication) getApplication()).getBabyRunSessions();
+        babyRunsActive = babyRunSessions.getRegistry().hasRunning();
+        babyRunSessions.getRegistry().addListener(babyRunListener);
 
         runStartForeground();
 
@@ -169,6 +184,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public void onDestroy() {
         Logger.logVerbose(LOG_TAG, "onDestroy");
 
+        babyRunSessions.getRegistry().removeListener(babyRunListener);
+        babyRunSessions.cancelRunning();
         TermuxShellUtils.clearTermuxTMPDIR(true);
 
         actionReleaseWakeLock(false);
@@ -790,6 +807,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // Set notification text
         int sessionCount = getTermuxSessionsSize();
         int taskCount = mShellManager.mTermuxTasks.size();
+        for (com.termux.app.baby.BabyRunSession run : babyRunSessions.getRegistry().getSessions()) {
+            if (run.isRunning()) taskCount++;
+        }
         String notificationText = sessionCount + " session" + (sessionCount == 1 ? "" : "s");
         if (taskCount > 0) {
             notificationText += ", " + taskCount + " task" + (taskCount == 1 ? "" : "s");
@@ -850,7 +870,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Update the shown foreground service notification after making any changes that affect it. */
     private synchronized void updateNotification() {
-        if (mWakeLock == null && mShellManager.mTermuxSessions.isEmpty() && mShellManager.mTermuxTasks.isEmpty()) {
+        if (mWakeLock == null && mShellManager.mTermuxSessions.isEmpty()
+            && mShellManager.mTermuxTasks.isEmpty() && !babyRunsActive) {
             // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
             requestStopService();
         } else {

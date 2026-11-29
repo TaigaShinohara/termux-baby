@@ -4,6 +4,7 @@ import android.app.Application;
 import android.content.Context;
 
 import com.termux.BuildConfig;
+import com.termux.app.baby.BabyRunSessions;
 import com.termux.shared.errors.Error;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxBootstrap;
@@ -20,6 +21,13 @@ import com.termux.shared.termux.theme.TermuxThemeUtils;
 public class TermuxApplication extends Application {
 
     private static final String LOG_TAG = "TermuxApplication";
+
+    private BabyRunSessions babyRunSessions;
+
+    public synchronized BabyRunSessions getBabyRunSessions() {
+        if (babyRunSessions == null) babyRunSessions = new BabyRunSessions(this);
+        return babyRunSessions;
+    }
 
     public void onCreate() {
         super.onCreate();

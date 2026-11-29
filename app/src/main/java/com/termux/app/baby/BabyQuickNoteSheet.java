@@ -56,6 +56,7 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
     private volatile boolean dismissed;
 
     private final EditText noteInput;
+    private final MaterialButton saveButton;
     private final TextView feedbackText;
     private final LinearLayout recentContainer;
     private final TextView emptyListText;
@@ -75,7 +76,7 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
         ImageButton closeButton = root.findViewById(R.id.note_close_button);
         noteInput = root.findViewById(R.id.note_input);
         feedbackText = root.findViewById(R.id.note_feedback_text);
-        MaterialButton saveButton = root.findViewById(R.id.note_save_button);
+        saveButton = root.findViewById(R.id.note_save_button);
         recentContainer = root.findViewById(R.id.note_recent_container);
         emptyListText = root.findViewById(R.id.note_empty_text);
 
@@ -83,14 +84,15 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
         saveButton.setOnClickListener(v -> saveCurrentNote());
         setOnDismissListener(d -> {
             dismissed = true;
-            ioExecutor.shutdownNow();
+            ioExecutor.shutdown();
         });
 
         refreshRecentNotes();
     }
 
     private void saveCurrentNote() {
-        String content = noteInput.getText() != null ? noteInput.getText().toString().trim() : "";
+        String snapshot = noteInput.getText().toString();
+        String content = snapshot.trim();
         if (content.isEmpty()) {
             feedbackText.setVisibility(View.VISIBLE);
             feedbackText.setTextColor(ContextCompat.getColor(getContext(), R.color.baby_error));
@@ -98,10 +100,10 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
             return;
         }
 
-        final String noteContent = content;
+        saveButton.setEnabled(false);
         ioExecutor.execute(() -> {
             File notesDir = resolveNotesDir();
-            if (!notesDir.exists() && !notesDir.mkdirs()) {
+            if (!notesDir.isDirectory() && !notesDir.mkdirs() && !notesDir.isDirectory()) {
                 mainHandler.post(() -> showSaveError(R.string.baby_error_permission));
                 return;
             }
@@ -112,18 +114,21 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
             String filename = "note_" + timestamp + ".txt";
             File noteFile = new File(notesDir, filename);
             int suffix = 2;
-            while (noteFile.exists()) {
-                filename = "note_" + timestamp + "_" + suffix + ".txt";
-                noteFile = new File(notesDir, filename);
-                suffix++;
-            }
-
-            try (OutputStreamWriter writer = new OutputStreamWriter(
-                new FileOutputStream(noteFile), StandardCharsets.UTF_8
-            )) {
-                writer.write(noteContent);
-                writer.write('\n');
+            File reserved = null;
+            try {
+                while (!noteFile.createNewFile()) {
+                    filename = "note_" + timestamp + "_" + suffix++ + ".txt";
+                    noteFile = new File(notesDir, filename);
+                }
+                reserved = noteFile;
+                try (OutputStreamWriter writer = new OutputStreamWriter(
+                    new FileOutputStream(noteFile), StandardCharsets.UTF_8
+                )) {
+                    writer.write(content);
+                    writer.write('\n');
+                }
             } catch (IOException e) {
+                if (reserved != null) reserved.delete();
                 mainHandler.post(() -> showSaveError(R.string.baby_error_generic));
                 return;
             }
@@ -131,7 +136,8 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
             final String savedName = filename;
             mainHandler.post(() -> {
                 if (dismissed) return;
-                noteInput.setText("");
+                saveButton.setEnabled(true);
+                if (snapshot.contentEquals(noteInput.getText())) noteInput.setText("");
                 feedbackText.setVisibility(View.VISIBLE);
                 feedbackText.setTextColor(ContextCompat.getColor(getContext(), R.color.baby_success));
                 feedbackText.setText(getContext().getString(R.string.baby_note_saved, "~/notes/" + savedName));
@@ -148,6 +154,7 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
 
     private void showSaveError(int messageResId) {
         if (dismissed) return;
+        saveButton.setEnabled(true);
         feedbackText.setVisibility(View.VISIBLE);
         feedbackText.setTextColor(ContextCompat.getColor(getContext(), R.color.baby_error));
         feedbackText.setText(messageResId);

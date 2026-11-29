@@ -10,10 +10,10 @@ import com.termux.shared.termux.TermuxConstants;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -41,9 +41,7 @@ public final class BabyCommandExecutor {
         void openInProTerminal(@Nullable String commandToRun);
 
         /**
-         * Opens the Pro terminal with the command TYPED but not executed —
-         * the last step of the learning loop, where the user presses Enter
-         * themselves.
+         * Shows the command in the Pro terminal for manual entry.
          */
         void openInProTerminalToType(@Nullable String commandToType);
     }
@@ -100,7 +98,7 @@ public final class BabyCommandExecutor {
      * Callback invoked on the main thread during and after command execution.
      */
     public interface Callback {
-        void onOutputLine(@NonNull String line);
+        void onOutputChunk(@NonNull String output);
 
         void onComplete(@NonNull ExecutionResult result);
     }
@@ -213,9 +211,11 @@ public final class BabyCommandExecutor {
         for (File entry : entries) {
             String name = entry.getName();
             if (name.isEmpty() || !Character.isDigit(name.charAt(0))) continue;
-            try {
-                String stat = new String(
-                    Files.readAllBytes(new File(entry, "stat").toPath()), StandardCharsets.UTF_8);
+            try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(new FileInputStream(new File(entry, "stat")), StandardCharsets.UTF_8)
+            )) {
+                String stat = reader.readLine();
+                if (stat == null) continue;
                 int closeParen = stat.lastIndexOf(')');
                 if (closeParen < 0) continue;
                 String[] fields = stat.substring(closeParen + 2).split(" ");
@@ -426,7 +426,7 @@ public final class BabyCommandExecutor {
 
         StringBuilder stdoutBuilder = new StringBuilder();
         StringBuilder stderrBuilder = new StringBuilder();
-        LineDispatcher dispatcher = liveCallback != null ? new LineDispatcher(liveCallback) : null;
+        OutputDispatcher dispatcher = liveCallback != null ? new OutputDispatcher(liveCallback) : null;
 
         Process process = null;
         try {
@@ -453,7 +453,7 @@ public final class BabyCommandExecutor {
                 // the readers with bounded joins.
                 destroyProcessTree(process);
                 joinReaders(process, stdoutReader, stderrReader);
-                if (dispatcher != null) dispatcher.flushNow();
+                if (dispatcher != null) dispatcher.finish();
                 return new ExecutionResult(
                     command,
                     handle.isCancelled() ? 130 : 124,
@@ -467,7 +467,7 @@ public final class BabyCommandExecutor {
             }
 
             joinReaders(process, stdoutReader, stderrReader);
-            if (dispatcher != null) dispatcher.flushNow();
+            if (dispatcher != null) dispatcher.finish();
             int exitCode = process.exitValue();
             return new ExecutionResult(
                 command,
@@ -551,62 +551,56 @@ public final class BabyCommandExecutor {
         }
     }
 
-    /**
-     * Coalesces live output lines before they reach the main thread: a chatty
-     * command (pkg progress output) would otherwise flood the main looper
-     * with one runnable per line. Lines are flushed in batches every
-     * ~120 ms; {@link #flushNow()} runs before completion is delivered so
-     * lines never arrive after the result. Without a main handler (tests),
-     * lines are delivered synchronously.
-     */
-    private final class LineDispatcher {
+    /** Delivers at most one bounded live update per interval to the UI. */
+    private final class OutputDispatcher {
         private static final long FLUSH_DELAY_MS = 120;
+        private static final int MAX_PENDING_CHARS = 8192;
 
         private final Callback callback;
-        private final java.util.List<String> pending = new ArrayList<>();
+        private final StringBuilder pending = new StringBuilder();
+        private final Runnable flushPending = this::flush;
         private boolean flushScheduled;
+        private boolean finished;
 
-        LineDispatcher(@NonNull Callback callback) {
+        OutputDispatcher(@NonNull Callback callback) {
             this.callback = callback;
         }
 
-        void offer(@NonNull String line) {
+        synchronized void offer(char[] buffer, int count) {
+            if (finished) return;
             if (mainHandler == null) {
-                callback.onOutputLine(line);
+                callback.onOutputChunk(new String(buffer, 0, count));
                 return;
             }
-            synchronized (pending) {
-                pending.add(line);
-                if (flushScheduled) return;
+            int excess = pending.length() + count - MAX_PENDING_CHARS;
+            if (excess > 0) pending.delete(0, excess);
+            pending.append(buffer, 0, count);
+            if (!flushScheduled) {
                 flushScheduled = true;
+                mainHandler.postDelayed(flushPending, FLUSH_DELAY_MS);
             }
-            mainHandler.postDelayed(this::flush, FLUSH_DELAY_MS);
         }
 
-        void flushNow() {
-            if (mainHandler == null) {
-                flush();
-            } else {
-                // Posted before the completion runnable on the same looper,
-                // so buffered lines are delivered first (FIFO).
-                dispatchToMain(this::flush);
+        synchronized void finish() {
+            finished = true;
+            if (mainHandler != null) {
+                mainHandler.removeCallbacks(flushPending);
+                mainHandler.post(flushPending);
             }
         }
 
         private void flush() {
-            java.util.List<String> batch;
-            synchronized (pending) {
-                if (pending.isEmpty()) {
+            String batch;
+            synchronized (this) {
+                if (pending.length() == 0) {
                     flushScheduled = false;
                     return;
                 }
-                batch = new ArrayList<>(pending);
-                pending.clear();
+                batch = pending.toString();
+                pending.setLength(0);
                 flushScheduled = false;
             }
-            for (String line : batch) {
-                callback.onOutputLine(line);
-            }
+            callback.onOutputChunk(BabyOutputFormatter.stripAnsi(batch));
         }
     }
 
@@ -638,32 +632,19 @@ public final class BabyCommandExecutor {
     private void readStream(
         @NonNull java.io.InputStream stream,
         @NonNull StringBuilder out,
-        @Nullable LineDispatcher dispatcher
+        @Nullable OutputDispatcher dispatcher
     ) {
         try (BufferedReader reader = new BufferedReader(
             new InputStreamReader(stream, StandardCharsets.UTF_8)
         )) {
-            String line;
-            while ((line = reader.readLine()) != null) {
+            char[] buffer = new char[4096];
+            int count;
+            while ((count = reader.read(buffer)) != -1) {
                 synchronized (out) {
-                    if (out.length() < MAX_OUTPUT_CHARS) {
-                        if (out.length() > 0) {
-                            out.append('\n');
-                        }
-                        int remaining = MAX_OUTPUT_CHARS - out.length();
-                        if (line.length() > remaining) {
-                            out.append(line, 0, remaining);
-                        } else {
-                            out.append(line);
-                        }
-                    }
+                    int remaining = MAX_OUTPUT_CHARS - out.length();
+                    if (remaining > 0) out.append(buffer, 0, Math.min(remaining, count));
                 }
-                if (dispatcher != null) {
-                    final String cleanLine = BabyOutputFormatter.stripAnsi(line).trim();
-                    if (!cleanLine.isEmpty()) {
-                        dispatcher.offer(cleanLine);
-                    }
-                }
+                if (dispatcher != null) dispatcher.offer(buffer, count);
             }
         } catch (IOException ignored) {
             // Stream closed on process termination/cancellation.

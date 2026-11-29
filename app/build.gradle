@@ -80,7 +80,26 @@ android {
         }
     }
 
+    def releaseSigning = [
+        file: System.getenv("TERMUX_RELEASE_KEYSTORE"),
+        storePassword: System.getenv("TERMUX_RELEASE_STORE_PASSWORD"),
+        alias: System.getenv("TERMUX_RELEASE_KEY_ALIAS"),
+        keyPassword: System.getenv("TERMUX_RELEASE_KEY_PASSWORD")
+    ]
+    def hasReleaseSigning = releaseSigning.values().every { it }
+    if (releaseSigning.values().any { it } && !hasReleaseSigning) {
+        throw new GradleException("Provide all four Termux Baby release signing variables.")
+    }
+
     signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseSigning.file)
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.alias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
         debug {
             storeFile file('testkey_untrusted.jks')
             keyAlias 'alias'
@@ -91,6 +110,7 @@ android {
 
     buildTypes {
         release {
+            if (hasReleaseSigning) signingConfig signingConfigs.release
             minifyEnabled true
             shrinkResources false // Reproducible builds
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

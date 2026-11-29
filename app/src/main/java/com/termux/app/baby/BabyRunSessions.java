@@ -1,0 +1,70 @@
+package com.termux.app.baby;
+
+import android.content.Context;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+/** Owns Easy Mode runs across activity instances within the Termux process. */
+public final class BabyRunSessions {
+    final BabyCommandExecutor executor = new BabyCommandExecutor();
+    final BabyRunSessionRegistry registry = new BabyRunSessionRegistry();
+
+    public BabyRunSessions(@NonNull Context context) {
+        Context appContext = context.getApplicationContext();
+        registry.addListener(() -> {
+            for (BabyRunSession session : registry.getSessions()) {
+                if (session.isRunning() || session.isCompletionHandled()) continue;
+                session.markCompletionHandled();
+                recordCompletion(appContext, session);
+            }
+        });
+    }
+
+    public BabyRunSessionRegistry getRegistry() {
+        return registry;
+    }
+
+    public void cancelRunning() {
+        for (BabyRunSession session : registry.getSessions()) {
+            if (session.isRunning()) session.cancel();
+        }
+    }
+
+    static boolean recordCompletion(@NonNull Context context, @NonNull BabyRunSession session) {
+        if (session.getState() == BabyRunSession.State.CANCELLED) return false;
+        boolean success = session.getState() == BabyRunSession.State.SUCCESS;
+        if (success) {
+            BabyPreferences.setFirstActionCompleted(context, true);
+        }
+        if (session.sourceId == null || session.getResult() == null) return false;
+        if (success) {
+            BabyPreferences.incrementRunCount(context, session.sourceId);
+        }
+        BabyPreferences.setLastResult(
+            context, session.sourceId, success, summarizeSession(context, session));
+        return true;
+    }
+
+    @Nullable
+    private static String summarizeSession(@NonNull Context context, @NonNull BabyRunSession session) {
+        BabyCommandExecutor.ExecutionResult result = session.getResult();
+        if (result == null) return null;
+        String text;
+        if (result.isSuccess()) {
+            BabyOutputFormatter.ParsedSummary summary = BabyOutputFormatter.parse(
+                session.outputFormat, result.stdout, result.stderr, result.exitCode);
+            text = BabyOutputFormatter.formatForDisplay(context, summary, session.displayName);
+        } else {
+            text = BabyErrorTranslator.getFriendlyMessage(
+                context, BabyErrorTranslator.classify(result));
+        }
+        if (text == null) return null;
+        int newline = text.indexOf('\n');
+        if (newline >= 0) text = text.substring(0, newline);
+        text = text.trim();
+        if (text.length() > 42) text = text.substring(0, 42).trim() + "…";
+        return text.isEmpty() ? null : text;
+    }
+
+}

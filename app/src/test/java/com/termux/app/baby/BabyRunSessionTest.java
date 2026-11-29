@@ -99,6 +99,20 @@ public class BabyRunSessionTest {
     }
 
     @Test
+    public void longOutputWithoutNewlineKeepsBothBuffersBounded() throws Exception {
+        BabyCommandExecutor executor = newExecutor();
+        try {
+            BabyRunSession session = startEcho(new BabyRunSessionRegistry(), executor, "printf '%070000d' 1");
+            waitForState(session, BabyRunSession.State.SUCCESS);
+            assertEquals(65536, session.getResult().stdout.length());
+            assertEquals(65536, session.getOutputText().length());
+            assertTrue(session.getLastLine().length() <= 4096);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @Test
     public void start_secondCallIsIgnored() throws Exception {
         BabyCommandExecutor executor = newExecutor();
         BabyRunSessionRegistry registry = new BabyRunSessionRegistry();

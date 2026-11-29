@@ -80,7 +80,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     private final View babyHomeRoot;
     private final HostCallbacks hostCallbacks;
     private final BabyCommandExecutor executor;
-    private final BabyRunSessionRegistry runSessionRegistry = new BabyRunSessionRegistry();
+    private final BabyRunSessionRegistry runSessionRegistry;
 
     private final BabyCommandExecutor.ProTerminalBridge proTerminalBridge =
         new BabyCommandExecutor.ProTerminalBridge() {
@@ -121,10 +121,21 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         @NonNull View babyHomeRoot,
         @NonNull HostCallbacks hostCallbacks
     ) {
+        this(activity, babyHomeRoot, hostCallbacks,
+            new BabyRunSessions(activity.getApplicationContext()));
+    }
+
+    public BabyModeController(
+        @NonNull AppCompatActivity activity,
+        @NonNull View babyHomeRoot,
+        @NonNull HostCallbacks hostCallbacks,
+        @NonNull BabyRunSessions runSessions
+    ) {
         this.activity = activity;
         this.babyHomeRoot = babyHomeRoot;
         this.hostCallbacks = hostCallbacks;
-        this.executor = new BabyCommandExecutor();
+        this.executor = runSessions.executor;
+        this.runSessionRegistry = runSessions.registry;
 
         this.headerRow = babyHomeRoot.findViewById(R.id.baby_home_header_row);
         this.statusIconView = babyHomeRoot.findViewById(R.id.baby_home_status_icon);
@@ -138,16 +149,13 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         this.environmentReady = executor.isBootstrapReady();
 
         registryListener = () -> {
-            handleRunSessionCompletions();
-            // The registry also fires for every output line; the session
-            // bar only cares about the session set and their states, so
-            // forward only when one of those actually changed.
             StringBuilder snapshot = new StringBuilder();
             for (BabyRunSession session : runSessionRegistry.getSessions()) {
                 snapshot.append(session.id).append('=').append(session.getState()).append(';');
             }
             if (!snapshot.toString().equals(lastForwardedSessionStates)) {
                 lastForwardedSessionStates = snapshot.toString();
+                buildGrid();
                 hostCallbacks.onRunSessionsChanged();
             }
         };
@@ -368,53 +376,37 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
 
     /** Runs a user-registered custom shortcut command. */
     public void runCustomCommand(@NonNull BabyCustomCommand custom) {
-        // A custom command is arbitrary text the user pasted or typed:
-        // the very first run asks once, showing the command itself, so
-        // nothing unreviewed ever auto-runs from a card tap. A dangerous
-        // command skips this dialog — the danger confirmation in
-        // runCommandInSheet shows the command and asks every time instead.
-        boolean neverRan = BabyPreferences.getRunCount(activity, custom.id) == 0
-            && BabyPreferences.getLastResultSummary(activity, custom.id) == null
-            && dangerMatch(custom.command) == null;
-        if (neverRan) {
+        confirmCommand(custom.label, custom.command, true, () -> openRunnerSheet(
+            custom.label, R.drawable.ic_baby_terminal, custom.command,
+            BabyAction.OutputFormat.GENERIC, BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
+            custom.label, custom.id));
+    }
+
+    private void confirmCommand(String title, String command, boolean custom, Runnable onConfirmed) {
+        String danger = dangerMatch(command);
+        if (danger != null) {
+            showDangerConfirmDialog(danger, command, onConfirmed);
+        } else if (custom) {
             AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(custom.label)
-                .setMessage(activity.getString(R.string.baby_custom_first_run, custom.command))
+                .setTitle(title)
+                .setMessage(activity.getString(R.string.baby_custom_confirm_run, command))
                 .setNegativeButton(R.string.baby_helper_input_cancel, null)
-                .setPositiveButton(R.string.baby_helper_run, (d, which) ->
-                    runCommandInSheet(
-                        custom.label,
-                        R.drawable.ic_baby_terminal,
-                        custom.command,
-                        BabyAction.OutputFormat.GENERIC,
-                        BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
-                        custom.label,
-                        custom.id
-                    ))
+                .setPositiveButton(R.string.baby_helper_run, (d, which) -> onConfirmed.run())
                 .create();
             trackDialog(dialog);
             dialog.show();
-            return;
+        } else {
+            onConfirmed.run();
         }
-        runCommandInSheet(
-            custom.label,
-            R.drawable.ic_baby_terminal,
-            custom.command,
-            BabyAction.OutputFormat.GENERIC,
-            BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
-            custom.label,
-            custom.id
-        );
     }
 
     /**
-     * Releases sheets and background executor cleanly. Call from {@code TermuxActivity.onDestroy()}.
+     * Detaches this activity's views and listeners. The app continues tracking active runs.
      */
     public void destroy() {
         runSessionRegistry.removeListener(registryListener);
         dismissActiveDialogs();
         dismissActiveSheet();
-        executor.shutdown();
     }
 
     /** Registers a dialog for teardown in destroy(); unregisters on dismiss. */
@@ -630,8 +622,9 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     @NonNull
     private BabyCommandRunnerSheet createRunnerSheet() {
         BabyCommandRunnerSheet sheet = new BabyCommandRunnerSheet(activity, this, proTerminalBridge);
-        sheet.setDangerGate((command, matchedPattern, onConfirmed) ->
-            showDangerConfirmDialog(matchedPattern, command, onConfirmed));
+        sheet.setRunConfirmation((session, onConfirmed) -> confirmCommand(
+            session.title, session.command,
+            session.sourceId != null && session.sourceId.startsWith("custom_"), onConfirmed));
         return sheet;
     }
 
@@ -693,64 +686,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         runSessionRegistry.remove(session);
     }
 
-    /**
-     * Records learning progress for finished runs. Mastery counts SUCCESS
-     * only — a failed run still leaves its one-line result on the card (so
-     * the user sees what happened), but it must not advance the "learned"
-     * fade, and a cancelled run leaves no trace at all.
-     */
-    private void handleRunSessionCompletions() {
-        boolean gridDirty = false;
-        for (BabyRunSession session : runSessionRegistry.getSessions()) {
-            if (session.isRunning() || session.isCompletionHandled()) continue;
-            session.markCompletionHandled();
-            if (recordCompletion(session)) {
-                gridDirty = true;
-            }
-        }
-        if (gridDirty) {
-            buildGrid();
-        }
-    }
-
-    /**
-     * Records one finished session into the learning state. Returns true
-     * when the grid should rebuild. Package-private for tests.
-     */
     boolean recordCompletion(@NonNull BabyRunSession session) {
-        if (session.getState() == BabyRunSession.State.CANCELLED) return false;
-        boolean success = session.getState() == BabyRunSession.State.SUCCESS;
-        if (success) {
-            BabyPreferences.setFirstActionCompleted(activity, true);
-        }
-        if (session.sourceId == null || session.getResult() == null) return false;
-        if (success) {
-            BabyPreferences.incrementRunCount(activity, session.sourceId);
-        }
-        BabyPreferences.setLastResult(
-            activity, session.sourceId, success, summarizeSession(session));
-        return true;
-    }
-
-    @Nullable
-    private String summarizeSession(@NonNull BabyRunSession session) {
-        BabyCommandExecutor.ExecutionResult result = session.getResult();
-        if (result == null) return null;
-        String text;
-        if (result.isSuccess()) {
-            BabyOutputFormatter.ParsedSummary summary = BabyOutputFormatter.parse(
-                session.outputFormat, result.stdout, result.stderr, result.exitCode);
-            text = BabyOutputFormatter.formatForDisplay(activity, summary, session.displayName);
-        } else {
-            text = BabyErrorTranslator.getFriendlyMessage(
-                activity, BabyErrorTranslator.classify(result));
-        }
-        if (text == null) return null;
-        int newline = text.indexOf('\n');
-        if (newline >= 0) text = text.substring(0, newline);
-        text = text.trim();
-        if (text.length() > 42) text = text.substring(0, 42).trim() + "…";
-        return text.isEmpty() ? null : text;
+        return BabyRunSessions.recordCompletion(activity, session);
     }
 
     // --- Home grid ---
@@ -990,8 +927,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     private void runGridItemDirect(@NonNull GridItem item) {
         // The shortcut path skips the runner sheet, so the danger gate
         // lives here: a dangerous command asks first, even on this path.
-        String command = item.action != null ? item.action.commandTemplate
-            : item.custom != null ? item.custom.command : null;
+        if (item.custom != null) {
+            runCustomCommand(item.custom);
+            return;
+        }
+        String command = item.action != null ? item.action.commandTemplate : null;
         if (command == null) return;
         String danger = dangerMatch(command);
         if (danger != null) {
@@ -1013,16 +953,6 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 action.timeoutSeconds,
                 activity.getString(action.titleResId),
                 action.id
-            );
-        } else if (item.custom != null) {
-            startRunSession(
-                item.custom.label,
-                R.drawable.ic_baby_terminal,
-                item.custom.command,
-                BabyAction.OutputFormat.GENERIC,
-                BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
-                item.custom.label,
-                item.custom.id
             );
         }
         buildGrid();

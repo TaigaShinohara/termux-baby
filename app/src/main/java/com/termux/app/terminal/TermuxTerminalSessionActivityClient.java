@@ -152,6 +152,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // The plugin can handle/show errors itself.
         boolean isPluginExecutionCommandWithPendingResult = false;
         TermuxSession termuxSession = service.getTermuxSession(index);
+        if (termuxSession != null && termuxSession.shouldRetainTranscriptOnExit()) {
+            termuxSessionListNotifyUpdated();
+            return;
+        }
         if (termuxSession != null) {
             isPluginExecutionCommandWithPendingResult = termuxSession.getExecutionCommand().isPluginExecutionCommandWithPendingResult();
             if (isPluginExecutionCommandWithPendingResult)
@@ -362,30 +366,37 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     public void addNewSession(boolean isFailSafe, String sessionName) {
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        String workingDirectory = currentSession == null
+            ? mActivity.getProperties().getDefaultWorkingDirectory() : currentSession.getCwd();
+        addNewSession(null, null, workingDirectory, isFailSafe, sessionName);
+    }
+
+    /** Runs a command as the process of a new PTY. Existing PTY input is untouched. */
+    public void addCommandSession(String shell, String command, String workingDirectory) {
+        addNewSession(shell, new String[]{"-c", command}, workingDirectory, false,
+            mActivity.getString(R.string.baby_session_bar_command));
+    }
+
+    private void addNewSession(String executable, String[] arguments, String workingDirectory,
+                               boolean isFailSafe, String sessionName) {
         TermuxService service = mActivity.getTermuxService();
         if (service == null) return;
 
         if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
-            new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached).setMessage(R.string.msg_max_terminals_reached)
+            new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached)
+                .setMessage(R.string.msg_max_terminals_reached)
                 .setPositiveButton(android.R.string.ok, null).show();
-        } else {
-            TerminalSession currentSession = mActivity.getCurrentSession();
-
-            String workingDirectory;
-            if (currentSession == null) {
-                workingDirectory = mActivity.getProperties().getDefaultWorkingDirectory();
-            } else {
-                workingDirectory = currentSession.getCwd();
-            }
-
-            TermuxSession newTermuxSession = service.createTermuxSession(null, null, null, workingDirectory, isFailSafe, sessionName);
-            if (newTermuxSession == null) return;
-
-            TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
-            setCurrentSession(newTerminalSession);
-
-            mActivity.getDrawer().closeDrawers();
+            return;
         }
+
+        TermuxSession newSession = service.createTermuxSession(executable, arguments, null,
+            workingDirectory, isFailSafe, sessionName);
+        if (newSession == null) return;
+        if (executable != null) newSession.setRetainTranscriptOnExit();
+
+        setCurrentSession(newSession.getTerminalSession());
+        mActivity.getDrawer().closeDrawers();
     }
 
     public void setCurrentStoredSession() {
