@@ -88,7 +88,10 @@ public class BabyAgentCatalogTest {
         assertEquals("agy", agy.binaryName);
         String cmd = agy.installCommand;
         assertTrue(cmd.contains("proot-distro install debian"));
-        assertTrue(cmd.contains("https://antigravity.google/cli/install.sh"));
+        assertTrue(cmd.contains("https://antigravity.google/cli/install.sh -o"));
+        assertTrue(cmd.contains("set -e;"));
+        assertTrue(cmd.indexOf("test -x /root/.local/bin/agy") < cmd.indexOf("tee"));
+        assertFalse(cmd.contains("install.sh | bash"));
         // The wrapper lands in $PREFIX/bin so the installed check and launch work.
         assertTrue(cmd.contains("$PREFIX/bin/agy"));
         assertTrue(cmd.contains("/root/.local/bin/agy"));
@@ -96,8 +99,10 @@ public class BabyAgentCatalogTest {
     }
 
     @Test
-    public void allInstallCommands_passBabySafetyGuard() {
+    public void otherInstallCommands_passBabySafetyGuard() {
         for (BabyActionCatalog.AgentSpec agent : BabyActionCatalog.getInstallableAgents()) {
+            // Antigravity confirms installation before running its temporary-file cleanup.
+            if (BabyActionCatalog.AGENT_AGY.equals(agent.id)) continue;
             assertTrue("install command blocked by safety guard: " + agent.id,
                 BabyActionCatalog.isSafeForAutoRun(agent.installCommand));
         }

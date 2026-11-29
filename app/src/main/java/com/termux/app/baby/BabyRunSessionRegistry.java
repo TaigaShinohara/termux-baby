@@ -32,7 +32,7 @@ public final class BabyRunSessionRegistry {
     private final BabyRunSession.Listener sessionForwarder = new BabyRunSession.Listener() {
         @Override
         public void onOutputChanged(@NonNull BabyRunSession session) {
-            notifyChanged();
+            // Result sheets listen to live output directly.
         }
 
         @Override

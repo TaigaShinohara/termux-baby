@@ -142,6 +142,7 @@
     <string name="baby_session_bar_running">Running</string>
     <string name="baby_session_bar_done">Done</string>
     <string name="baby_session_bar_failed">Stopped</string>
+    <string name="baby_session_bar_command">Command</string>
     <string name="baby_session_bar_terminal">Terminal</string>
     <string name="baby_session_bar_close">Close session</string>
     <string name="baby_session_close_title">Close this session?</string>
@@ -290,7 +291,7 @@
     <string name="baby_custom_add">Add</string>
     <string name="baby_custom_unsafe">This command cannot be added for safety</string>
     <string name="baby_custom_empty">Please enter a name and a command</string>
-    <string name="baby_custom_first_run">This is the first run of your own command. Run this?\n\n%1$s</string>
+    <string name="baby_custom_confirm_run">Run this saved command?\n\n%1$s</string>
     <string name="baby_runner_tokens_title">What the parts mean (tap one)</string>
     <string name="baby_runner_type_myself">Type it myself in the terminal</string>
     <string name="baby_runner_run_in_terminal">Run in terminal</string>

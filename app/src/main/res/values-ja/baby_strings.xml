@@ -142,6 +142,7 @@
     <string name="baby_session_bar_running">実行中</string>
     <string name="baby_session_bar_done">おわった</string>
     <string name="baby_session_bar_failed">止まった</string>
+    <string name="baby_session_bar_command">コマンド</string>
     <string name="baby_session_bar_terminal">ターミナル</string>
     <string name="baby_session_bar_close">セッションを閉じる</string>
     <string name="baby_session_close_title">セッションを閉じますか？</string>
@@ -284,7 +285,7 @@
     <string name="baby_custom_add">追加する</string>
     <string name="baby_custom_unsafe">このコマンドは安全のため追加できません</string>
     <string name="baby_custom_empty">名前とコマンドを入れてね</string>
-    <string name="baby_custom_first_run">自分のコマンドのはじめての実行です。これを実行しますか？\n\n%1$s</string>
+    <string name="baby_custom_confirm_run">この保存済みコマンドを実行しますか？\n\n%1$s</string>
     <string name="baby_runner_tokens_title">コマンドの意味（タップで表示）</string>
     <string name="baby_runner_type_myself">ターミナルで自分で打つ</string>
     <string name="baby_runner_run_in_terminal">ターミナルで実行</string>

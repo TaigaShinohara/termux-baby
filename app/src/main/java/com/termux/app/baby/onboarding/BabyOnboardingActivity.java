@@ -292,7 +292,7 @@ public class BabyOnboardingActivity extends AppCompatActivity
         executor.executeAsync(command, action.timeoutSeconds,
             new com.termux.app.baby.BabyCommandExecutor.Callback() {
                 @Override
-                public void onOutputLine(@NonNull String line) {
+                public void onOutputChunk(@NonNull String output) {
                 }
 
                 @Override

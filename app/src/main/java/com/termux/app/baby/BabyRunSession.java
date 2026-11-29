@@ -160,16 +160,15 @@ public final class BabyRunSession {
         if (!started.compareAndSet(false, true)) return;
         handle = executor.executeAsync(command, timeoutSeconds, new BabyCommandExecutor.Callback() {
             @Override
-            public void onOutputLine(@NonNull String line) {
+            public void onOutputChunk(@NonNull String output) {
                 synchronized (BabyRunSession.this) {
-                    if (outputBuffer.length() > 0) {
-                        outputBuffer.append('\n');
-                    }
                     int remaining = MAX_OUTPUT_CHARS - outputBuffer.length();
                     if (remaining > 0) {
-                        outputBuffer.append(line, 0, Math.min(line.length(), remaining));
+                        outputBuffer.append(output, 0, Math.min(output.length(), remaining));
                     }
-                    lastLine = line;
+                    String latest = output.trim();
+                    int lineStart = Math.max(latest.lastIndexOf('\n'), latest.lastIndexOf('\r')) + 1;
+                    if (!latest.isEmpty()) lastLine = latest.substring(lineStart);
                 }
                 for (Listener listener : listeners) {
                     listener.onOutputChanged(BabyRunSession.this);

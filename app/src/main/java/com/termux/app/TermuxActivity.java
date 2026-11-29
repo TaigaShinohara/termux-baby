@@ -221,24 +221,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     };
     private boolean mIsBabyModeActive = false;
-    private boolean mIsOnboardingInProgress = false;
+    private boolean mIsOnboardingInProgress;
+    private boolean mIsOnboardingRequested;
+    private boolean mIsBabyEnvironmentReady;
+    private static final String ARG_ONBOARDING_IN_PROGRESS = "onboarding_in_progress";
     private boolean mIsBootstrapSetupRunning = false;
-    @Nullable
-    private String mPendingProCommand;
-    private long mPendingProCommandAtMs;
-    private boolean mPendingProCommandExecute = true;
-
-    /**
-     * A parked Pro command ("Open" tapped before any session existed) is only
-     * valid briefly: after this window it is dropped instead of being typed
-     * into whatever session happens to be current much later.
-     */
-    private static final long PENDING_PRO_COMMAND_EXPIRY_MS = 60_000;
-    private static final String ARG_PENDING_PRO_COMMAND = "pending_pro_command";
-    private static final String ARG_PENDING_PRO_COMMAND_AT = "pending_pro_command_at";
-    private static final String ARG_PENDING_PRO_COMMAND_EXECUTE = "pending_pro_command_execute";
-
-
     private static final int CONTEXT_MENU_SELECT_URL_ID = 0;
     private static final int CONTEXT_MENU_SHARE_TRANSCRIPT_ID = 1;
     private static final int CONTEXT_MENU_SHARE_SELECTED_TEXT = 10;
@@ -264,11 +251,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (savedInstanceState != null) {
             mIsActivityRecreated = savedInstanceState.getBoolean(ARG_ACTIVITY_RECREATED, false);
-            // Restore a parked Pro command across recreation (with its
-            // original timestamp, so the expiry still applies).
-            mPendingProCommand = savedInstanceState.getString(ARG_PENDING_PRO_COMMAND, null);
-            mPendingProCommandAtMs = savedInstanceState.getLong(ARG_PENDING_PRO_COMMAND_AT, 0);
-            mPendingProCommandExecute = savedInstanceState.getBoolean(ARG_PENDING_PRO_COMMAND_EXECUTE, true);
+            mIsOnboardingInProgress = savedInstanceState.getBoolean(ARG_ONBOARDING_IN_PROGRESS);
         }
 
         // Delete ReportInfo serialized object files from cache older than 14 days
@@ -351,14 +334,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // app has been opened.
         TermuxUtils.sendTermuxOpenedBroadcast(this);
 
-        // Launch gentle first-run onboarding if not yet completed
-        if (!mIsActivityRecreated && BabyOnboardingActivity.shouldShowOnboarding(this)) {
-            mIsOnboardingInProgress = true;
-            startActivityForResult(
-                BabyOnboardingActivity.createIntent(this),
-                BabyOnboardingActivity.REQUEST_CODE_ONBOARDING
-            );
-        }
+        mIsOnboardingRequested = !mIsOnboardingInProgress
+            && BabyOnboardingActivity.shouldShowOnboarding(this);
     }
 
     @Override
@@ -425,10 +402,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onResume();
 
-        // If service connected while onboarding was on top, finish bootstrap/session setup now
         if (mIsVisible && mTermuxService != null && mTermuxService.isTermuxSessionsEmpty()) {
             ensureBootstrapAndInitialSession(null);
         }
+        showOnboardingWhenReady();
 
         // Check if a crash happened on last run of the app or if a plugin crashed and show a
         // notification with the crash details if it did
@@ -498,11 +475,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onSaveInstanceState(savedInstanceState);
         saveTerminalToolbarTextInput(savedInstanceState);
         savedInstanceState.putBoolean(ARG_ACTIVITY_RECREATED, true);
-        if (mPendingProCommand != null) {
-            savedInstanceState.putString(ARG_PENDING_PRO_COMMAND, mPendingProCommand);
-            savedInstanceState.putLong(ARG_PENDING_PRO_COMMAND_AT, mPendingProCommandAtMs);
-            savedInstanceState.putBoolean(ARG_PENDING_PRO_COMMAND_EXECUTE, mPendingProCommandExecute);
-        }
+        savedInstanceState.putBoolean(ARG_ONBOARDING_IN_PROGRESS, mIsOnboardingInProgress);
     }
 
 
@@ -535,9 +508,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         } else {
             ensureHushLoginOnce();
             BabyShellDefaults.ensureDefaultShellFiles();
-            if (mBabyModeController != null) {
-                mBabyModeController.setEnvironmentReady(true);
-            }
+            markBabyEnvironmentReady();
 
             // If termux was started from launcher "New session" shortcut and activity is recreated,
             // then the original intent will be re-delivered, resulting in a new session being re-added
@@ -549,7 +520,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             } else {
                 mTermuxTerminalSessionActivityClient.setCurrentSession(mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast());
             }
-            flushPendingProCommand();
+            showOnboardingWhenReady();
         }
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
@@ -781,7 +752,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 public void onRunSessionsChanged() {
                     refreshSessionBar();
                 }
-            });
+            }, ((TermuxApplication) getApplication()).getBabyRunSessions());
         }
 
         if (mBabyModeEasyTab != null) {
@@ -1028,7 +999,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxService != null) {
             for (TermuxSession termuxSession : mTermuxService.getTermuxSessions()) {
                 TerminalSession terminalSession = termuxSession.getTerminalSession();
-                if (terminalSession == null || !terminalSession.isRunning()) continue;
+                if (terminalSession == null) continue;
+                if (!terminalSession.isRunning() && !termuxSession.shouldRetainTranscriptOnExit()) continue;
                 terminalSessions.add(terminalSession);
             }
         }
@@ -1041,7 +1013,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         for (TerminalSession t : terminalSessions) {
             signature.append('t').append(System.identityHashCode(t));
             // Include the name: renaming a session must rebuild its chip.
-            signature.append(':').append(t.mSessionName);
+            signature.append(':').append(t.mSessionName).append(':').append(t.isRunning());
             if (t == currentSession) signature.append('*');
             signature.append(';');
         }
@@ -1106,25 +1078,31 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             // A live terminal session gets a gently pulsing dot, so the chip
             // itself shows that something is alive behind it.
             View dot = chip.findViewById(R.id.chip_dot);
-            if (dot != null) {
+            boolean running = terminalSession.isRunning();
+            if (dot != null && running) {
                 dot.setVisibility(View.VISIBLE);
                 startSessionDotPulse(dot);
             }
             boolean isCurrent = terminalSession == currentSession;
-            state.setText(isCurrent
-                ? R.string.baby_session_bar_current
-                : R.string.baby_session_bar_running);
+            if (running) {
+                state.setText(isCurrent ? R.string.baby_session_bar_current : R.string.baby_session_bar_running);
+            } else {
+                state.setText(terminalSession.getExitStatus() == 0
+                    ? R.string.baby_session_bar_done : R.string.baby_session_bar_failed);
+            }
             chip.setContentDescription(title.getText() + ". " + state.getText());
             chip.setOnClickListener(v -> {
                 if (isCurrent) return; // Already on screen.
-                clearPendingProCommand();
                 if (mTermuxTerminalSessionActivityClient != null) {
                     mTermuxTerminalSessionActivityClient.setCurrentSession(terminalSession);
                 }
                 switchToProMode(null);
             });
             View termClose = chip.findViewById(R.id.chip_close);
-            termClose.setOnClickListener(v -> confirmCloseTerminalSession(terminalSession));
+            termClose.setOnClickListener(v -> {
+                if (terminalSession.isRunning()) confirmCloseTerminalSession(terminalSession);
+                else mTermuxTerminalSessionActivityClient.removeFinishedSession(terminalSession);
+            });
             mSessionBarChips.addView(chip);
         }
 
@@ -1136,7 +1114,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     public void switchToBabyMode() {
-        clearPendingProCommand();
         BabyPreferences.setBabyMode(this, true);
         applyModeUi(true, false);
     }
@@ -1145,19 +1122,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         BabyPreferences.setBabyMode(this, false);
         applyModeUi(false, true);
         if (optionalCommandToRun != null && !optionalCommandToRun.trim().isEmpty()) {
-            sendCommandToProTerminal(optionalCommandToRun);
+            File shell = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR, "sh");
+            if (!shell.canExecute() || mTermuxService == null) {
+                showToast(getString(R.string.baby_home_status_preparing), false);
+                return;
+            }
+            mTermuxTerminalSessionActivityClient.addCommandSession(
+                shell.getAbsolutePath(), optionalCommandToRun,
+                TermuxConstants.TERMUX_HOME_DIR.getAbsolutePath());
+            refreshSessionBar();
         }
     }
 
     /**
-     * Switches to Pro mode and TYPES the command without running it, so the
-     * user presses Enter themselves (Easy Mode learning loop, final step).
+     * Shows the command for manual entry without writing to an existing terminal.
      */
     public void typeCommandInProTerminal(@Nullable String commandToType) {
         BabyPreferences.setBabyMode(this, false);
         applyModeUi(false, true);
         if (commandToType != null && !commandToType.trim().isEmpty()) {
-            sendCommandToProTerminal(commandToType, false);
+            AlertDialog preview = new AlertDialog.Builder(this)
+                .setTitle(R.string.baby_runner_type_myself)
+                .setMessage(commandToType)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+            TextView commandPreview = preview.findViewById(android.R.id.message);
+            if (commandPreview != null) commandPreview.setTextIsSelectable(true);
         }
     }
 
@@ -1247,6 +1237,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private void updateModeSwitcherTabs(boolean babyActive) {
         if (mBabyModeEasyTab != null && mBabyModeProTab != null) {
+            mBabyModeEasyTab.setSelected(babyActive);
+            mBabyModeProTab.setSelected(!babyActive);
             int onPrimary = ContextCompat.getColor(this, R.color.baby_on_primary);
             int secondary = ContextCompat.getColor(this, R.color.baby_text_secondary);
             if (babyActive) {
@@ -1308,16 +1300,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             if (mTermuxService == null) return; // Activity might have been destroyed.
             ensureHushLoginOnce();
             BabyShellDefaults.ensureDefaultShellFiles();
-            if (mBabyModeController != null) {
-                mBabyModeController.setEnvironmentReady(true);
-            }
+            markBabyEnvironmentReady();
             try {
                 boolean launchFailsafe = false;
                 if (intent != null && intent.getExtras() != null) {
                     launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
                 }
-                mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
-                flushPendingProCommand();
+                if (mTermuxService.isTermuxSessionsEmpty()) {
+                    mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                }
+                showOnboardingWhenReady();
             } catch (WindowManager.BadTokenException e) {
                 // Activity finished - ignore.
             }
@@ -1345,54 +1337,22 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
-    private void sendCommandToProTerminal(@NonNull String command) {
-        sendCommandToProTerminal(command, true);
-    }
-
-    /**
-     * Writes a command into the current Pro session. With {@code execute}
-     * false the command is only TYPED (no newline): the user presses Enter
-     * themselves — the final step of the Easy Mode learning loop.
-     */
-    private void sendCommandToProTerminal(@NonNull String command, boolean execute) {
-        TerminalSession session = getCurrentSession();
-        if (session != null && session.isRunning()) {
-            session.write(execute && !command.endsWith("\n") ? command + "\n" : command);
-        } else {
-            // No session to receive it yet: park it briefly. It is flushed
-            // only by the bootstrap/service-connected paths that create the
-            // session it was meant for, and expires quickly (see
-            // flushPendingProCommand) so it can never be typed into an
-            // unrelated session much later.
-            mPendingProCommand = command;
-            mPendingProCommandAtMs = System.currentTimeMillis();
-            mPendingProCommandExecute = execute;
+    private void markBabyEnvironmentReady() {
+        mIsBabyEnvironmentReady = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR, "sh").canExecute();
+        if (mBabyModeController != null) {
+            mBabyModeController.setEnvironmentReady(mIsBabyEnvironmentReady);
         }
     }
 
-    private void flushPendingProCommand() {
-        if (mPendingProCommand == null) return;
-        if (System.currentTimeMillis() - mPendingProCommandAtMs > PENDING_PRO_COMMAND_EXPIRY_MS) {
-            mPendingProCommand = null;
-            return;
-        }
-        TerminalSession session = getCurrentSession();
-        if (session != null && session.isRunning()) {
-            String cmd = mPendingProCommand;
-            boolean execute = mPendingProCommandExecute;
-            mPendingProCommand = null;
-            session.write(execute && !cmd.endsWith("\n") ? cmd + "\n" : cmd);
-        }
+    private void showOnboardingWhenReady() {
+        if (!mIsOnboardingRequested || !mIsBabyEnvironmentReady || !mIsVisible
+            || isFinishing() || isDestroyed()) return;
+
+        mIsOnboardingRequested = false;
+        mIsOnboardingInProgress = true;
+        startActivityForResult(BabyOnboardingActivity.createIntent(this),
+            BabyOnboardingActivity.REQUEST_CODE_ONBOARDING);
     }
-
-    /** Drops a parked Pro command (the user navigated somewhere themselves). */
-    private void clearPendingProCommand() {
-        mPendingProCommand = null;
-    }
-
-
-
-
 
     @SuppressLint("RtlHardcoded")
     @Override
@@ -1400,7 +1360,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
             getDrawer().closeDrawers();
         } else {
-            finishActivityIfNotFinishing();
+            super.onBackPressed();
         }
     }
 

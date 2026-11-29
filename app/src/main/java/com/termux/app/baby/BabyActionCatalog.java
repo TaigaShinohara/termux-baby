@@ -491,9 +491,15 @@ public final class BabyActionCatalog {
     public static final String AGY_INSTALL_COMMAND =
         "pkg install -y proot-distro"
             + " && (proot-distro install debian || true)"
-            + " && proot-distro login debian -- bash -lc \"apt-get update"
-            + " && DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates"
-            + " && curl -fsSL https://antigravity.google/cli/install.sh | bash\""
+            + " && proot-distro login debian -- bash -lc " + shellQuote(
+                "set -e; apt-get update"
+                    + "; DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates"
+                    + "; installer=$(mktemp)"
+                    + "; trap 'rm -f -- \"$installer\"' EXIT"
+                    + "; curl -fsSL https://antigravity.google/cli/install.sh -o \"$installer\""
+                    + "; bash \"$installer\""
+                    + "; test -x /root/.local/bin/agy"
+            )
             + " && printf '%s\\n' '#!/data/data/com.termux/files/usr/bin/sh'"
             + " 'exec proot-distro login debian -- /root/.local/bin/agy \"$@\"'"
             // Written via tee, not a redirect: install commands are

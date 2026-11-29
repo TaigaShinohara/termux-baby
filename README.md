@@ -3,6 +3,23 @@
 > **Note:** This is an unofficial fork of [termux/termux-app](https://github.com/termux/termux-app) (licensed under GPLv3).
 > Please **do NOT** report issues, ask questions, or request support for **Termux Baby** on the upstream Termux repository, Discord, or other official Termux channels.
 
+
+## Termux Baby releases
+
+Public APKs use a dedicated release signing key. CI debug artifacts use the
+shared Termux test key and are only for development and testing. The GitHub
+Release workflow requires repository secrets `TERMUX_RELEASE_KEYSTORE_BASE64`,
+`TERMUX_RELEASE_STORE_PASSWORD`, `TERMUX_RELEASE_KEY_ALIAS`, and
+`TERMUX_RELEASE_KEY_PASSWORD`.
+
+Termux Baby uses the same Android package and shared user ID as upstream
+Termux. Android requires matching signatures for updates and compatible
+plugins. Before moving from upstream Termux or a debug build to a release
+signed with a different key, back up `$HOME` and any package data needed for
+restoration. Remove the incompatible app and any shared-user plugins only
+after confirming the backup. Then install the signed build and restore your
+data. The installation instructions below describe upstream Termux.
+
 ---
 
 # Termux application
