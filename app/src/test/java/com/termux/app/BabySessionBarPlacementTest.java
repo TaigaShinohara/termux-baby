@@ -1,9 +1,11 @@
 package com.termux.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.view.View;
@@ -127,5 +129,14 @@ public class BabySessionBarPlacementTest {
         // Mostly vertical (scrolling / text selection drag).
         assertNull(TermuxActivity.swipeTargetMode(
             true, -400f, 350f, -2400f, MIN_DISTANCE, MIN_VELOCITY));
+    }
+
+    @Test
+    public void screenPoint_usesScreenCoordinatesNotWindowY() {
+        // Session bar sits at screen y 100..140. A finger on it is rawY 120.
+        // Window Y for that finger is 40 when the status bar is 80px tall,
+        // and 40 is outside the screen rect.
+        assertTrue(TermuxActivity.containsScreenPoint(0, 100, 1080, 40, 200f, 120f));
+        assertFalse(TermuxActivity.containsScreenPoint(0, 100, 1080, 40, 200f, 40f));
     }
 }

@@ -13,6 +13,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Map;
@@ -29,7 +30,11 @@ import java.util.concurrent.locks.ReentrantLock;
 public final class BabyCommandExecutor {
 
     public static final int DEFAULT_TIMEOUT_SECONDS = 20;
-    public static final int INSTALL_TIMEOUT_SECONDS = 180;
+    /**
+     * Package installs. The first {@code pkg} also probes mirrors, so Python
+     * and its dependencies often need longer than three minutes.
+     */
+    public static final int INSTALL_TIMEOUT_SECONDS = 1800;
     /** Agent installs (npm global packages, proot distro downloads) can take many minutes. */
     public static final int AGENT_INSTALL_TIMEOUT_SECONDS = 1800;
     private static final int MAX_OUTPUT_CHARS = 65536;
@@ -109,11 +114,16 @@ public final class BabyCommandExecutor {
     public static final class ExecutionHandle {
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private volatile Process process;
+        private volatile File pidFile;
+
+        void attachPidFile(@Nullable File pidFile) {
+            this.pidFile = pidFile;
+        }
 
         void attachProcess(@NonNull Process process) {
             this.process = process;
             if (cancelled.get()) {
-                destroyProcessTree(process);
+                destroyProcessTree(process, pidFile);
             }
         }
 
@@ -125,7 +135,7 @@ public final class BabyCommandExecutor {
             if (cancelled.compareAndSet(false, true)) {
                 Process p = this.process;
                 if (p != null) {
-                    destroyProcessTree(p);
+                    destroyProcessTree(p, pidFile);
                 }
             }
         }
@@ -140,8 +150,16 @@ public final class BabyCommandExecutor {
      * then the wrapper itself is destroyed.
      */
     static void destroyProcessTree(@NonNull Process process) {
+        destroyProcessTree(process, null);
+    }
+
+    /**
+     * @param pidFile written by the shell with {@code echo $$} before the
+     * user command. Used when the platform hides {@link Process}'s pid.
+     */
+    static void destroyProcessTree(@NonNull Process process, @Nullable File pidFile) {
         try {
-            int pid = pidOf(process);
+            int pid = rootPid(process, pidFile);
             if (pid > 0) {
                 // Several scan rounds: a child can fork a new process while
                 // the first sweep is running, and a single /proc snapshot
@@ -152,10 +170,7 @@ public final class BabyCommandExecutor {
                     for (int descendant : collectDescendantPids(pid)) {
                         if (killed.add(descendant)) {
                             foundNew = true;
-                            try {
-                                android.os.Process.sendSignal(descendant, 9 /* SIGKILL */);
-                            } catch (Exception ignored) {
-                            }
+                            sigkill(descendant);
                         }
                     }
                     if (!foundNew) break;
@@ -166,11 +181,12 @@ public final class BabyCommandExecutor {
                         break;
                     }
                 }
+                sigkill(pid);
             }
         } catch (Exception ignored) {
         }
         try {
-            process.destroy();
+            process.destroyForcibly();
         } catch (Exception ignored) {
         }
         // Briefly wait for the root to actually die: destroy() alone is
@@ -192,18 +208,74 @@ public final class BabyCommandExecutor {
         }
     }
 
-    private static int pidOf(@NonNull Process process) {
-        try {
-            java.lang.reflect.Field pidField = process.getClass().getDeclaredField("pid");
-            pidField.setAccessible(true);
-            return pidField.getInt(process);
+    /**
+     * Pid of the shell we started. The public {@code pid()} method is tried
+     * first (no hidden API). The private field is the older Android path.
+     * The pid file covers devices that block both.
+     */
+    static int rootPid(@NonNull Process process, @Nullable File pidFile) {
+        int fromFile = readPidFile(pidFile);
+        if (fromFile > 1) return fromFile;
+        int fromApi = pidOf(process);
+        return fromApi > 1 ? fromApi : -1;
+    }
+
+    static int readPidFile(@Nullable File pidFile) {
+        if (pidFile == null || !pidFile.isFile()) return -1;
+        try (BufferedReader reader = new BufferedReader(
+            new InputStreamReader(new FileInputStream(pidFile), StandardCharsets.UTF_8)
+        )) {
+            String line = reader.readLine();
+            if (line == null) return -1;
+            int pid = Integer.parseInt(line.trim());
+            return pid > 1 ? pid : -1;
         } catch (Exception e) {
             return -1;
         }
     }
 
+    private static int pidOf(@NonNull Process process) {
+        try {
+            Method pidMethod = process.getClass().getMethod("pid");
+            Object value = pidMethod.invoke(process);
+            if (value instanceof Number) {
+                long pid = ((Number) value).longValue();
+                if (pid > 1 && pid <= Integer.MAX_VALUE) return (int) pid;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            java.lang.reflect.Field pidField = process.getClass().getDeclaredField("pid");
+            pidField.setAccessible(true);
+            int pid = pidField.getInt(process);
+            if (pid > 1) return pid;
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    /** SIGKILL one pid. {@code kill} covers JVM tests where the Android call is a stub. */
+    private static void sigkill(int pid) {
+        if (pid <= 1) return;
+        try {
+            android.os.Process.sendSignal(pid, 9);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Process killer = new ProcessBuilder("kill", "-9", Integer.toString(pid)).start();
+            killer.waitFor(1, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Nullable
+    private static File newPidFile(@NonNull File tmpDir) {
+        if (!tmpDir.isDirectory() && !tmpDir.mkdirs()) return null;
+        return new File(tmpDir, "baby-cmd-" + System.nanoTime() + ".pid");
+    }
+
     @NonNull
-    private static java.util.List<Integer> collectDescendantPids(int rootPid) {
+    static java.util.List<Integer> collectDescendantPids(int rootPid) {
         java.util.Map<Integer, java.util.List<Integer>> childrenByParent = new java.util.HashMap<>();
         File proc = new File("/proc");
         File[] entries = proc.listFiles();
@@ -411,7 +483,17 @@ public final class BabyCommandExecutor {
             tmpDir.mkdirs();
         }
 
-        ProcessBuilder pb = new ProcessBuilder(shellFile.getAbsolutePath(), "-c", command);
+        File pidFile = newPidFile(tmpDir);
+        handle.attachPidFile(pidFile);
+        String shellCommand = command;
+        if (pidFile != null) {
+            // Record the shell pid before the user command. Cancel can then
+            // find children even when Process hides its pid.
+            shellCommand = "echo $$ > "
+                + BabyActionCatalog.shellQuote(pidFile.getAbsolutePath())
+                + "; " + command;
+        }
+        ProcessBuilder pb = new ProcessBuilder(shellFile.getAbsolutePath(), "-c", shellCommand);
         if (homeDir.exists() && homeDir.isDirectory()) {
             pb.directory(homeDir);
         }
@@ -451,7 +533,7 @@ public final class BabyCommandExecutor {
             if (!finished) {
                 // Cancelled or timed out: kill the whole tree, then reap
                 // the readers with bounded joins.
-                destroyProcessTree(process);
+                destroyProcessTree(process, pidFile);
                 joinReaders(process, stdoutReader, stderrReader);
                 if (dispatcher != null) dispatcher.finish();
                 return new ExecutionResult(
@@ -493,7 +575,7 @@ public final class BabyCommandExecutor {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (process != null) {
-                destroyProcessTree(process);
+                destroyProcessTree(process, pidFile);
             }
             return new ExecutionResult(
                 command,
@@ -505,6 +587,11 @@ public final class BabyCommandExecutor {
                 false,
                 System.currentTimeMillis() - startMs
             );
+        } finally {
+            if (pidFile != null) {
+                //noinspection ResultOfMethodCallIgnored
+                pidFile.delete();
+            }
         }
     }
 

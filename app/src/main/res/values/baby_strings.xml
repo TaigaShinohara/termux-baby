@@ -136,6 +136,7 @@
 
     <string name="baby_install_confirm_title">Install %1$s?</string>
     <string name="baby_install_confirm_message">It will be downloaded and installed. This can take a few minutes and uses some data.</string>
+    <string name="baby_agy_install_confirm_message">This downloads Google\'s installer and runs it as the administrator inside a Debian environment. It runs only when the file matches a saved fingerprint. It can take a few minutes and uses some data.</string>
     <string name="baby_install_confirm_cancel">Not now</string>
 
     <!-- Session bar (now-running strip) -->

@@ -136,6 +136,7 @@
 
     <string name="baby_install_confirm_title">%1$s を入れますか？</string>
     <string name="baby_install_confirm_message">ダウンロードして入れるよ。数分かかることがあって、通信も少し使うよ。</string>
+    <string name="baby_agy_install_confirm_message">Googleの導入プログラムを、Debianの中で管理者として実行します。ダウンロードしたファイルが、あらかじめ保存してある指紋と一致するときだけ実行します。通信して、数分かかることがあります。</string>
     <string name="baby_install_confirm_cancel">やめておく</string>
 
     <!-- Session bar (now-running strip) -->
