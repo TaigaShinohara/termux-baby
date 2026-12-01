@@ -159,6 +159,26 @@ public class BabyLearningStateTest {
     }
 
     @Test
+    public void preview_pythonCalcTeachingFormStaysInsidePythonWhenPasted() {
+        BabyAction calc = BabyActionCatalog.findById("recipe_python_calc");
+        assertNotNull(calc);
+        String expr = "1'; echo EXTRA_COMMAND_RAN; '";
+        String display = BabyActionCatalog.buildDisplayCommand(calc.commandTemplate, expr);
+        assertEquals(
+            "python3 -c " + BabyActionCatalog.shellQuote("print(" + expr + ")"),
+            display
+        );
+        // The quote that used to close print() is now part of the quoted program.
+        assertFalse(display.contains("print(" + expr + ")"));
+        String resolved = BabyActionCatalog.buildSafeCommand(calc.commandTemplate, expr);
+        assertEquals(display, BabyActionCatalog.getDisplayCommandForResolved(calc, resolved));
+        // What the app actually runs is still the evaluator, with the expression
+        // as one quoted argument, not the teaching string.
+        assertTrue(resolved.contains("ast.parse"));
+        assertTrue(resolved.endsWith(BabyActionCatalog.shellQuote(expr)));
+    }
+
+    @Test
     public void tokenNotes_everyTokenAppearsInTheDisplayPreview() {
         // The meanings must describe the very string on screen: for every
         // catalog item with notes, each note's token literally appears in
