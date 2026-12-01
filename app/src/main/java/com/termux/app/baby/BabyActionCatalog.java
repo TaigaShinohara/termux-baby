@@ -522,17 +522,26 @@ public final class BabyActionCatalog {
                 R.string.baby_agent_opencode_desc,
                 R.drawable.ic_baby_terminal,
                 "opencode",
-                // Community-maintained native bionic build for Termux, distributed
-                // through its own apt repository so `pkg upgrade` keeps it current.
-                // The bootstrap script is downloaded and verified against a
-                // pinned SHA-256 before it runs — never piped straight into
-                // sh. If upstream republishes the script, the install stops
-                // here until the pin is reviewed and updated.
-                "curl -fsSL https://hope2333.github.io/repo/install.sh"
-                    + " -o \"$PREFIX/tmp/opencode-install.sh\""
-                    + " && echo '459cca9e4452ba93d1b71257931b0629a56c7293e899e512f7c95c08c6d8f8b7"
-                    + "  '\"$PREFIX/tmp/opencode-install.sh\" | sha256sum -c -"
-                    + " && sh \"$PREFIX/tmp/opencode-install.sh\" --install opencode",
+                // Community native bionic build. One exact .deb is downloaded and
+                // checked against a pinned SHA-256, then installed with dpkg.
+                // The old installer registered hope2333.github.io as a permanent
+                // apt source with signature checks turned off (trusted=yes).
+                // This command never writes a source list. It also drops that
+                // source if a previous install left it behind. The build is
+                // aarch64-only; other phones stop before the download.
+                "if dpkg-query -W hope2333-mirrorlist >/dev/null ; then dpkg --remove hope2333-mirrorlist; fi"
+                    + " && for f in hope2333-bootstrap.list hope2333.list; do"
+                    + " if [ -f \"$PREFIX/etc/apt/sources.list.d/$f\" ]; then"
+                    + " unlink \"$PREFIX/etc/apt/sources.list.d/$f\"; fi; done"
+                    + " && case \"$(uname -m)\" in aarch64) ;; *)"
+                    + " echo 'OpenCode for Termux Baby is only available on aarch64 phones.'; exit 1 ;; esac"
+                    + " && mkdir -p \"$PREFIX/tmp\""
+                    + " && curl -fsSL https://hope2333.github.io/repo/Termux/apt/opencode_2.3.2_aarch64.deb"
+                    + " -o \"$PREFIX/tmp/opencode_2.3.2_aarch64.deb\""
+                    + " && echo '0f90b68ae3492ea7f1318e34f9d29a516a90c8d6a60a95c321e32b4fd226cedf"
+                    + "  '\"$PREFIX/tmp/opencode_2.3.2_aarch64.deb\" | sha256sum -c -"
+                    + " && dpkg -i \"$PREFIX/tmp/opencode_2.3.2_aarch64.deb\""
+                    + " && unlink \"$PREFIX/tmp/opencode_2.3.2_aarch64.deb\"",
                 "opencode"
             ),
             new AgentSpec(
@@ -640,6 +649,18 @@ public final class BabyActionCatalog {
     }
 
     /**
+     * Teaching form the learner can paste into a terminal:
+     * {@code python3 -c 'print(…)'} with the whole Python program
+     * POSIX-single-quoted. A quote or other shell character inside the
+     * expression stays inside Python's argument. The app itself still runs
+     * the safe evaluator; this string is only what the screen shows.
+     */
+    @NonNull
+    static String pythonCalcTeachingCommand(@NonNull String expression) {
+        return "python3 -c " + shellQuote("print(" + expression + ")");
+    }
+
+    /**
      * The display form of a command built from a template + user input:
      * the teaching form for the Python calculator, the real resolved
      * command for everything else.
@@ -648,7 +669,7 @@ public final class BabyActionCatalog {
     public static String buildDisplayCommand(@NonNull String template, @Nullable String userArg) {
         if (isPythonCalcTemplate(template)) {
             String expr = userArg != null ? userArg.trim() : "";
-            return "python3 -c 'print(" + (expr.isEmpty() ? "式" : expr) + ")'";
+            return pythonCalcTeachingCommand(expr.isEmpty() ? "式" : expr);
         }
         return buildSafeCommand(template, userArg);
     }
@@ -666,7 +687,7 @@ public final class BabyActionCatalog {
             return resolvedCommand;
         }
         String expr = extractCalcExpression(resolvedCommand);
-        return "python3 -c 'print(" + (expr != null ? expr : "式") + ")'";
+        return pythonCalcTeachingCommand(expr != null ? expr : "式");
     }
 
     @Nullable

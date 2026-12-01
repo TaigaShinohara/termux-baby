@@ -176,7 +176,8 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
                 BabyRunSession current = session;
                 // Typing practices the DISPLAY form (for the Python
                 // calculator that is the learnable print() form, not the
-                // internal safe-evaluator script).
+                // internal safe-evaluator script). That form is shell-quoted
+                // so pasting it cannot run a second command.
                 String cmd = current != null ? current.displayCommand : null;
                 if (current != null && current.isRunning()) {
                     current.cancel();

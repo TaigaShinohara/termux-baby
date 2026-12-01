@@ -54,12 +54,23 @@ public class BabyAgentCatalogTest {
     }
 
     @Test
-    public void opencode_usesCommunityTermuxRepoInstaller() {
+    public void opencode_installsPinnedDebWithoutTrustingAptRepo() {
         BabyActionCatalog.AgentSpec opencode = byId(BabyActionCatalog.AGENT_OPENCODE);
+        String cmd = opencode.installCommand;
         assertEquals("opencode", opencode.binaryName);
-        assertTrue(opencode.installCommand.contains("hope2333.github.io/repo/install.sh"));
-        assertTrue(opencode.installCommand.contains("--install opencode"));
         assertEquals("opencode", opencode.launchCommand);
+        assertTrue(cmd.contains("https://hope2333.github.io/repo/Termux/apt/opencode_2.3.2_aarch64.deb"));
+        assertTrue(cmd.contains("0f90b68ae3492ea7f1318e34f9d29a516a90c8d6a60a95c321e32b4fd226cedf"));
+        assertTrue(cmd.contains("sha256sum -c -"));
+        assertTrue(cmd.contains("dpkg -i "));
+        assertTrue(cmd.contains("hope2333-mirrorlist"));
+        assertTrue(cmd.contains("unlink"));
+        assertFalse(cmd.contains("trusted=yes"));
+        assertFalse(cmd.contains("install.sh"));
+        assertFalse(cmd.contains("apt-get"));
+        assertFalse(cmd.contains(" apt "));
+        // An apt source line looks like "deb [trusted=yes ...]". The ".deb" filename is fine.
+        assertFalse(cmd.contains("deb ["));
     }
 
     @Test
