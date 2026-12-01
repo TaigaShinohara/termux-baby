@@ -10,8 +10,10 @@ import com.termux.R;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Catalog of the 6 core Baby Home action cards, Command Helper recipes, installable beginner
@@ -484,9 +486,11 @@ public final class BabyActionCatalog {
     /**
      * Install command for Antigravity CLI ({@code agy}). The official agy binary is a
      * glibc Linux build that cannot run on Termux's bionic libc directly, so this
-     * installs a Debian environment with proot-distro, runs Google's official
-     * installer inside it, and drops an {@code agy} wrapper into $PREFIX/bin that
-     * enters Debian and forwards all arguments.
+     * installs a Debian environment with proot-distro, checks Google's installer
+     * against a pinned SHA-256, runs that installer inside Debian, and drops an
+     * {@code agy} wrapper into $PREFIX/bin that enters Debian and forwards arguments.
+     * The installer runs as administrator inside Debian; the install sheet says so
+     * before this command starts.
      */
     public static final String AGY_INSTALL_COMMAND =
         "pkg install -y proot-distro"
@@ -495,8 +499,10 @@ public final class BabyActionCatalog {
                 "set -e; apt-get update"
                     + "; DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates"
                     + "; installer=$(mktemp)"
-                    + "; trap 'rm -f -- \"$installer\"' EXIT"
+                    + "; trap 'unlink \"$installer\" || true' EXIT"
                     + "; curl -fsSL https://antigravity.google/cli/install.sh -o \"$installer\""
+                    + "; echo '62966c07365423bd4dc209355060744058fb30d60f5323e2d360e39de64e5042"
+                    + "  '\"$installer\" | sha256sum -c -"
                     + "; bash \"$installer\""
                     + "; test -x /root/.local/bin/agy"
             )
@@ -615,6 +621,22 @@ public final class BabyActionCatalog {
 
     private static boolean isPythonCalcTemplate(@Nullable String template) {
         return SAFE_PYTHON_CALC_TEMPLATE.equals(template);
+    }
+
+    /** True for the calculator card and the matching catalog recipe. */
+    public static boolean isPythonCalculator(@Nullable BabyAction action) {
+        return action != null && isPythonCalcTemplate(action.commandTemplate);
+    }
+
+    /**
+     * The formula box comes after Python is present. Otherwise the first
+     * tap should offer to install it.
+     */
+    public static boolean needsPythonInstallFirst(
+        @Nullable BabyAction action,
+        boolean pythonInstalled
+    ) {
+        return isPythonCalculator(action) && !pythonInstalled;
     }
 
     /**
@@ -806,12 +828,121 @@ public final class BabyActionCatalog {
     }
 
     /**
+     * Words of a command in order. {@code &&}, {@code ||}, {@code ;} and
+     * pipes separate words. {@code &} is left in place so {@code 2>&1}
+     * stays one word.
+     */
+    @NonNull
+    static List<String> shellWords(@NonNull String lower) {
+        String separated = lower
+            .replace("&&", "\n")
+            .replace("||", "\n")
+            .replace(";", "\n")
+            .replace("|", "\n");
+        List<String> words = new ArrayList<>();
+        for (String line : separated.split("\n")) {
+            if (line.trim().isEmpty()) continue;
+            for (String word : line.trim().split("\\s+")) {
+                if (!word.isEmpty()) words.add(word);
+            }
+        }
+        return words;
+    }
+
+    /**
+     * Where a redirect writes, or {@code ""} when the target is the next
+     * word ({@code > file}, {@code 2> file}). Null when this word is not
+     * a redirect. A leading file-descriptor number ({@code 2>file}) counts.
+     */
+    @Nullable
+    private static String redirectTarget(@NonNull String token) {
+        int i = 0;
+        while (i < token.length() && Character.isDigit(token.charAt(i))) i++;
+        if (i == token.length() || token.charAt(i) != '>') return null;
+        String op = token.substring(i);
+        if (op.equals(">") || op.equals(">>")) return "";
+        if (op.startsWith(">>")) return op.substring(2);
+        if (op.startsWith(">")) return op.substring(1);
+        return null;
+    }
+
+    private static boolean harmlessRedirectTarget(@Nullable String target) {
+        return target == null || target.isEmpty()
+            || target.equals("/dev/null")
+            || target.startsWith("&");
+    }
+
+    /** {@code x=rm} / {@code x=/bin/rm} / {@code x='rm'} → the variable name. */
+    @Nullable
+    private static String assignmentName(@NonNull String token) {
+        int eq = token.indexOf('=');
+        if (eq <= 0) return null;
+        String name = token.substring(0, eq);
+        if (!name.matches("[a-z_][a-z0-9_]*")) return null;
+        return name;
+    }
+
+    @NonNull
+    private static String assignmentValue(@NonNull String token) {
+        int eq = token.indexOf('=');
+        String value = eq >= 0 ? token.substring(eq + 1) : "";
+        if (value.length() >= 2
+            && ((value.startsWith("'") && value.endsWith("'"))
+            || (value.startsWith("\"") && value.endsWith("\"")))) {
+            value = value.substring(1, value.length() - 1);
+        }
+        int slash = value.lastIndexOf('/');
+        if (slash >= 0) value = value.substring(slash + 1);
+        return value;
+    }
+
+    /**
+     * {@code $name} or {@code ${name}} when it is a plain variable, not
+     * {@code $(...)} command substitution.
+     */
+    @Nullable
+    private static String simpleExpansionName(@NonNull String token) {
+        String t = token;
+        if (t.length() >= 2
+            && ((t.startsWith("'") && t.endsWith("'"))
+            || (t.startsWith("\"") && t.endsWith("\"")))) {
+            t = t.substring(1, t.length() - 1);
+        }
+        if (t.startsWith("$(")) return null;
+        if (t.startsWith("${") && t.endsWith("}") && t.length() > 3) {
+            String name = t.substring(2, t.length() - 1);
+            return name.matches("[a-z_][a-z0-9_]*") ? name : null;
+        }
+        if (t.startsWith("$") && t.length() > 1) {
+            String name = t.substring(1);
+            return name.matches("[a-z_][a-z0-9_]*") ? name : null;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static String matchingSingleWord(
+        @NonNull String word,
+        @NonNull List<String> patterns
+    ) {
+        for (String pattern : patterns) {
+            String p = pattern.trim().toLowerCase(Locale.US);
+            if (p.isEmpty() || p.contains(" ")) continue;
+            if (word.equals(p) || word.startsWith(p + ".")) return pattern;
+        }
+        return null;
+    }
+
+    /**
      * Assesses whether a command looks dangerous, returning the matched
      * pattern (or a structural label like {@code "> file"}) or null when
-     * nothing matches. Structural dangers — fork bombs and redirects that
-     * overwrite files or devices — are always checked and are not part of
-     * the editable pattern list. {@code patterns} is the user's list from
-     * Settings (defaults: {@link #defaultDangerPatterns()}).
+     * nothing matches. Structural dangers — fork bombs, redirects that
+     * overwrite files or devices (including {@code 2>file}), and a
+     * variable that was assigned a dangerous word and then expanded —
+     * are always checked. Redirects and the variable check are not part
+     * of the editable pattern list; the variable check uses that list to
+     * decide which assigned words count. {@code patterns} is the user's
+     * list from Settings (defaults: {@link #defaultDangerPatterns()}).
      */
     @Nullable
     public static String assessDanger(
@@ -821,22 +952,28 @@ public final class BabyActionCatalog {
         if (command == null || command.trim().isEmpty()) return null;
         String lower = command.toLowerCase(Locale.US);
         if (lower.contains(":(){")) return ":(){";
-        // Redirects: "> target" / ">> target" / ">target" overwriting
-        // anything but /dev/null can destroy files or devices.
-        String[] rawTokens = lower.split("\\s+");
-        for (int i = 0; i < rawTokens.length; i++) {
-            String token = rawTokens[i];
-            String target = null;
-            if (token.equals(">") || token.equals(">>")) {
-                if (i + 1 < rawTokens.length) target = rawTokens[i + 1];
-            } else if (token.startsWith(">>") && token.length() > 2) {
-                target = token.substring(2);
-            } else if (token.startsWith(">") && token.length() > 1) {
-                target = token.substring(1);
+        List<String> words = shellWords(lower);
+        Map<String, String> armed = new HashMap<>();
+        for (int i = 0; i < words.size(); i++) {
+            String token = words.get(i);
+            String target = redirectTarget(token);
+            if (target != null) {
+                if (target.isEmpty() && i + 1 < words.size()) target = words.get(i + 1);
+                if (!harmlessRedirectTarget(target)) {
+                    return "> " + target;
+                }
             }
-            if (target != null && !target.equals("/dev/null")
-                && !target.startsWith("&")) {
-                return token.startsWith(">") ? "> " + target : ">";
+            String name = assignmentName(token);
+            if (name != null) {
+                String danger = matchingSingleWord(assignmentValue(token), patterns);
+                if (danger != null) armed.put(name, danger);
+                else armed.remove(name);
+                continue;
+            }
+            String expanded = simpleExpansionName(token);
+            if (expanded != null) {
+                String danger = armed.get(expanded);
+                if (danger != null) return danger;
             }
         }
         java.util.List<String> tokens = normalizedTokens(command);

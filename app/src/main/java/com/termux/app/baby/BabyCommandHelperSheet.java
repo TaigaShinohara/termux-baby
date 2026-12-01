@@ -39,6 +39,11 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
         /** resolvedCommand is null for sheet-opening actions (installer, note). */
         void onRecipeRun(@NonNull BabyAction action, @Nullable String resolvedCommand);
 
+        /** Checked when a calculator row is tapped, before the formula box. */
+        default boolean isPythonInstalled() {
+            return true;
+        }
+
         default void onNoteRequested() {
         }
 
@@ -185,6 +190,13 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
             return;
         }
         if (action.requiresUserInput()) {
+            // The catalog has its own formula box. The calculator still
+            // has to offer the install first, the same as the home card.
+            if (BabyActionCatalog.needsPythonInstallFirst(action, listener.isPythonInstalled())) {
+                dismiss();
+                listener.onRecipeRun(action, null);
+                return;
+            }
             showInputDialog(action);
         } else {
             dismiss();

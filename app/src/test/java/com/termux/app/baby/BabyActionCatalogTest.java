@@ -149,6 +149,46 @@ public class BabyActionCatalogTest {
     }
 
     @Test
+    public void assessDanger_fdRedirectAndVariableIndirection() {
+        java.util.List<String> defaults = BabyActionCatalog.defaultDangerPatterns();
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2>file", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2>>file", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2> file", defaults));
+        assertNull(BabyActionCatalog.assessDanger("make 2>/dev/null", defaults));
+        assertEquals("rm", BabyActionCatalog.assessDanger("x=rm; $x -rf ~", defaults));
+        assertEquals("rm", BabyActionCatalog.assessDanger("x=/bin/rm; ${x} one.log", defaults));
+        assertEquals("rm", BabyActionCatalog.assessDanger("x='rm'; $x one.log", defaults));
+        assertNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
+        assertNull(BabyActionCatalog.assessDanger("x=rm; x=ls; $x", defaults));
+        assertNull(BabyActionCatalog.assessDanger("echo $PREFIX", defaults));
+        assertNull(BabyActionCatalog.assessDanger(
+            "case \"$(uname -m)\" in aarch64) ;; esac", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger(
+            "echo hi 2>file", java.util.Collections.emptyList()));
+        assertNull(BabyActionCatalog.assessDanger(
+            "x=rm; $x", java.util.Collections.emptyList()));
+    }
+
+    @Test
+    public void pythonCalculator_asksToInstallBeforeTheFormula() {
+        BabyAction calc = BabyActionCatalog.findById(BabyActionCatalog.ACTION_TRY_PYTHON);
+        assertNotNull(calc);
+        assertTrue(BabyActionCatalog.needsPythonInstallFirst(calc, false));
+        assertFalse(BabyActionCatalog.needsPythonInstallFirst(calc, true));
+        BabyAction files = BabyActionCatalog.findById(BabyActionCatalog.ACTION_SEE_FILES);
+        assertFalse(BabyActionCatalog.needsPythonInstallFirst(files, false));
+    }
+
+    @Test
+    public void installTimeout_isLongEnoughForFirstPackageInstall() {
+        assertEquals(1800, BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS);
+        assertEquals(
+            BabyCommandExecutor.AGENT_INSTALL_TIMEOUT_SECONDS,
+            BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS
+        );
+    }
+
+    @Test
     public void assessDanger_userPatternsAreHonored() {
         java.util.List<String> custom = java.util.Arrays.asList("deploy", "git push");
         assertEquals("deploy", BabyActionCatalog.assessDanger("bash deploy.sh", custom));

@@ -246,7 +246,15 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                             activity.getString(action.titleResId),
                             action.id
                         );
+                    } else {
+                        // The catalog asked for the Python install prompt.
+                        runAction(action);
                     }
+                }
+
+                @Override
+                public boolean isPythonInstalled() {
+                    return executor.isBinaryInstalled("python3");
                 }
 
                 @Override
@@ -315,7 +323,10 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                         BabyCommandExecutor.AGENT_INSTALL_TIMEOUT_SECONDS,
                         agentName,
                         "agent:" + agent.id,
-                        true
+                        // agy runs Google's installer as administrator inside
+                        // Debian. Its own confirm names that. If the command
+                        // also matches a danger word, ask again.
+                        !BabyActionCatalog.AGENT_AGY.equals(agent.id)
                     );
                 }
 
@@ -352,6 +363,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 openQuickNote();
                 break;
             case COMMAND_WITH_INPUT:
+                if (BabyActionCatalog.needsPythonInstallFirst(
+                    action, executor.isBinaryInstalled("python3"))) {
+                    showPythonMissing(action);
+                    break;
+                }
                 showInputDialog(action);
                 break;
             case TRY_PYTHON:
@@ -434,17 +450,21 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 action.id
             );
         } else {
-            dismissActiveSheet();
-            BabyCommandRunnerSheet sheet = createRunnerSheet();
-            activeSheet = sheet;
-            sheet.showInstallPrompt(
-                activity.getString(action.titleResId),
-                action.iconResId,
-                activity.getString(R.string.baby_summary_python_missing),
-                "python",
-                activity.getString(R.string.baby_tool_python_name)
-            );
+            showPythonMissing(action);
         }
+    }
+
+    private void showPythonMissing(@NonNull BabyAction action) {
+        dismissActiveSheet();
+        BabyCommandRunnerSheet sheet = createRunnerSheet();
+        activeSheet = sheet;
+        sheet.showInstallPrompt(
+            activity.getString(action.titleResId),
+            action.iconResId,
+            activity.getString(R.string.baby_summary_python_missing),
+            "python",
+            activity.getString(R.string.baby_tool_python_name)
+        );
     }
 
     /**

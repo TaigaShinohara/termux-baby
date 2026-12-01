@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -168,10 +169,16 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
                     getContext().getString(R.string.baby_installer_install) + " " + agentName
                 );
                 actionButton.setOnClickListener(v ->
-                    confirmInstall(agentName, () -> {
-                        dismiss();
-                        listener.onInstallAgent(agent);
-                    })
+                    confirmInstall(
+                        agentName,
+                        BabyActionCatalog.AGENT_AGY.equals(agent.id)
+                            ? R.string.baby_agy_install_confirm_message
+                            : R.string.baby_install_confirm_message,
+                        () -> {
+                            dismiss();
+                            listener.onInstallAgent(agent);
+                        }
+                    )
                 );
             }
 
@@ -185,6 +192,14 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
      * work immediately — the user confirms the item first.
      */
     private void confirmInstall(@NonNull String itemName, @NonNull Runnable onConfirmed) {
+        confirmInstall(itemName, R.string.baby_install_confirm_message, onConfirmed);
+    }
+
+    private void confirmInstall(
+        @NonNull String itemName,
+        @StringRes int messageResId,
+        @NonNull Runnable onConfirmed
+    ) {
         Context ctx = getContext();
         // The dialog belongs to this sheet: if the sheet goes away first
         // (back press, mode switch), the dialog must go with it — a
@@ -195,7 +210,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
         }
         confirmDialog = new AlertDialog.Builder(ctx)
             .setTitle(ctx.getString(R.string.baby_install_confirm_title, itemName))
-            .setMessage(R.string.baby_install_confirm_message)
+            .setMessage(messageResId)
             .setNegativeButton(R.string.baby_install_confirm_cancel, null)
             .setPositiveButton(R.string.baby_installer_install, (dialog, which) -> {
                 if (isShowing()) onConfirmed.run();

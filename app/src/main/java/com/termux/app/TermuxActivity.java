@@ -878,18 +878,32 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return 32f * getResources().getDisplayMetrics().density;
     }
 
-    private static boolean isPointInView(@Nullable View view, float x, float y) {
+    /**
+     * Hit test in screen coordinates, the same space as
+     * {@link View#getLocationOnScreen}. A window-relative Y sits higher
+     * than the screen Y by the status-bar inset, so it misses this rect.
+     */
+    static boolean containsScreenPoint(
+        int screenLeft, int screenTop, int width, int height, float rawX, float rawY
+    ) {
+        return rawX >= screenLeft && rawX < screenLeft + width
+            && rawY >= screenTop && rawY < screenTop + height;
+    }
+
+    private static boolean isPointInView(@Nullable View view, float rawX, float rawY) {
         if (view == null || view.getVisibility() != View.VISIBLE) return false;
         int[] location = new int[2];
         view.getLocationOnScreen(location);
-        return x >= location[0] && x < location[0] + view.getWidth()
-            && y >= location[1] && y < location[1] + view.getHeight();
+        return containsScreenPoint(
+            location[0], location[1], view.getWidth(), view.getHeight(), rawX, rawY);
     }
 
-    private boolean isModeSwipeBlockedStart(float x, float y) {
-        if (x <= modeSwipeDrawerEdgePx()) return true;
-        if (isPointInView(mSessionBar, x, y)) return true;
-        return isPointInView(getTerminalToolbarViewPager(), x, y);
+    private boolean isModeSwipeBlockedStart(@NonNull MotionEvent ev) {
+        // The drawer's open edge is the left of this window, so window X.
+        if (ev.getX() <= modeSwipeDrawerEdgePx()) return true;
+        // The chip bar and extra keys are located on screen, so raw X/Y.
+        if (isPointInView(mSessionBar, ev.getRawX(), ev.getRawY())) return true;
+        return isPointInView(getTerminalToolbarViewPager(), ev.getRawX(), ev.getRawY());
     }
 
     private void setUpModeSwipe() {
@@ -938,7 +952,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             // Decide from where the gesture STARTS: a fling that began on
             // the chip bar / toolbar pager / drawer edge belongs to those
             // views, even if it ends over the terminal.
-            mModeSwipeGestureBlocked = isModeSwipeBlockedStart(ev.getX(), ev.getY());
+            mModeSwipeGestureBlocked = isModeSwipeBlockedStart(ev);
         }
         if (mModeSwipeDetector != null && !mModeSwipeGestureBlocked) {
             mModeSwipeDetector.onTouchEvent(ev);
