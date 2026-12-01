@@ -30,6 +30,8 @@ public final class BabyPreferences {
     private static final String KEY_PINNED_IDS = "pinned_ids";
     private static final String KEY_CUSTOM_COMMANDS = "custom_commands";
     private static final String KEY_CUSTOM_COMMANDS_BACKUP = "custom_commands_corrupt_backup";
+    /** Last JSON that was written successfully, used when the live copy breaks. */
+    private static final String KEY_CUSTOM_COMMANDS_LAST_GOOD = "custom_commands_last_good";
     private static final String KEY_DANGER_CONFIRM_ENABLED = "danger_confirm_enabled";
     private static final String KEY_DANGER_PATTERNS = "danger_patterns";
     private static final String KEY_RUN_COUNT_PREFIX = "run_count_";
@@ -257,31 +259,88 @@ public final class BabyPreferences {
     /** User-registered shortcut commands, in registration order. */
     @NonNull
     public static java.util.List<BabyCustomCommand> getCustomCommands(@NonNull Context context) {
+        SharedPreferences prefs = getPrefs(context);
+        String raw = prefs.getString(KEY_CUSTOM_COMMANDS, null);
+        if (raw == null || raw.isEmpty()) return new java.util.ArrayList<>();
+        java.util.List<BabyCustomCommand> parsed = parseCustomCommandJson(raw);
+        if (parsed != null) return parsed;
+
+        // The live copy is broken. Keep the bytes, then rebuild from the
+        // complete objects still inside it, and if that finds nothing from
+        // the last save that succeeded.
+        if (prefs.getString(KEY_CUSTOM_COMMANDS_BACKUP, null) == null) {
+            prefs.edit().putString(KEY_CUSTOM_COMMANDS_BACKUP, raw).commit();
+        }
+        java.util.List<BabyCustomCommand> recovered = salvageCustomCommands(raw);
+        if (recovered.isEmpty()) {
+            String lastGood = prefs.getString(KEY_CUSTOM_COMMANDS_LAST_GOOD, null);
+            java.util.List<BabyCustomCommand> fromGood = parseCustomCommandJson(lastGood);
+            recovered = fromGood != null ? fromGood : salvageCustomCommands(lastGood);
+        }
+        if (recovered.isEmpty()) {
+            String archived = prefs.getString(KEY_CUSTOM_COMMANDS_BACKUP, null);
+            if (archived != null && !archived.equals(raw)) {
+                java.util.List<BabyCustomCommand> fromArchive = parseCustomCommandJson(archived);
+                recovered = fromArchive != null ? fromArchive : salvageCustomCommands(archived);
+            }
+        }
+        if (!recovered.isEmpty()) {
+            setCustomCommands(context, recovered);
+        }
+        return recovered;
+    }
+
+    /**
+     * Parses a custom-command JSON array. Returns null when the text is
+     * not valid JSON, so a broken save can be told apart from an empty list.
+     */
+    @Nullable
+    static java.util.List<BabyCustomCommand> parseCustomCommandJson(@Nullable String raw) {
+        if (raw == null) return null;
         java.util.List<BabyCustomCommand> result = new java.util.ArrayList<>();
-        String raw = getPrefs(context).getString(KEY_CUSTOM_COMMANDS, null);
-        if (raw == null || raw.isEmpty()) return result;
         try {
             org.json.JSONArray array = new org.json.JSONArray(raw);
             for (int i = 0; i < array.length(); i++) {
                 org.json.JSONObject obj = array.optJSONObject(i);
-                if (obj == null) continue;
-                String id = obj.optString("id", "");
-                String label = obj.optString("label", "");
-                String command = obj.optString("command", "");
-                if (!id.isEmpty() && !command.isEmpty()) {
-                    result.add(new BabyCustomCommand(id, label, command));
-                }
+                BabyCustomCommand command = commandFromJson(obj);
+                if (command != null) result.add(command);
             }
+            return result;
         } catch (org.json.JSONException ignored) {
-            // Corrupt storage must never crash the home screen; start clean —
-            // but keep one copy of the corrupt payload so the data is not
-            // silently destroyed when the next save overwrites the key.
-            SharedPreferences prefs = getPrefs(context);
-            if (prefs.getString(KEY_CUSTOM_COMMANDS_BACKUP, null) == null) {
-                prefs.edit().putString(KEY_CUSTOM_COMMANDS_BACKUP, raw).commit();
+            return null;
+        }
+    }
+
+    /**
+     * Pulls every complete {@code {...}} object out of a broken array, so
+     * a cut-off save still restores the commands that were fully written.
+     */
+    @NonNull
+    static java.util.List<BabyCustomCommand> salvageCustomCommands(@Nullable String raw) {
+        java.util.List<BabyCustomCommand> result = new java.util.ArrayList<>();
+        if (raw == null || raw.isEmpty()) return result;
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+            .compile("\\{[^{}]*\\}")
+            .matcher(raw);
+        while (matcher.find()) {
+            try {
+                BabyCustomCommand command = commandFromJson(
+                    new org.json.JSONObject(matcher.group()));
+                if (command != null) result.add(command);
+            } catch (org.json.JSONException ignored) {
             }
         }
         return result;
+    }
+
+    @Nullable
+    private static BabyCustomCommand commandFromJson(@Nullable org.json.JSONObject obj) {
+        if (obj == null) return null;
+        String id = obj.optString("id", "");
+        String label = obj.optString("label", "");
+        String command = obj.optString("command", "");
+        if (id.isEmpty() || command.isEmpty()) return null;
+        return new BabyCustomCommand(id, label, command);
     }
 
     public static void setCustomCommands(
@@ -299,7 +358,11 @@ public final class BabyPreferences {
             }
             array.put(obj);
         }
-        getPrefs(context).edit().putString(KEY_CUSTOM_COMMANDS, array.toString()).commit();
+        String json = array.toString();
+        getPrefs(context).edit()
+            .putString(KEY_CUSTOM_COMMANDS, json)
+            .putString(KEY_CUSTOM_COMMANDS_LAST_GOOD, json)
+            .commit();
     }
 
     @Nullable
@@ -337,12 +400,17 @@ public final class BabyPreferences {
     @NonNull
     public static java.util.List<String> getDangerPatterns(@NonNull Context context) {
         String raw = getPrefs(context).getString(KEY_DANGER_PATTERNS, null);
-        if (raw == null) return BabyActionCatalog.defaultDangerPatterns();
+        if (raw == null || raw.trim().isEmpty()) {
+            return BabyActionCatalog.defaultDangerPatterns();
+        }
         java.util.List<String> patterns = new java.util.ArrayList<>();
         for (String line : raw.split("\n")) {
             String pattern = line.trim();
             if (!pattern.isEmpty() && !patterns.contains(pattern)) patterns.add(pattern);
         }
+        // A blank save must not drop the built-in words. An empty list
+        // means "use the defaults", the same as never having saved one.
+        if (patterns.isEmpty()) return BabyActionCatalog.defaultDangerPatterns();
         return patterns;
     }
 
@@ -350,14 +418,19 @@ public final class BabyPreferences {
         @NonNull Context context,
         @NonNull java.util.List<String> patterns
     ) {
+        if (patterns.isEmpty()) {
+            resetDangerPatterns(context);
+            return;
+        }
         getPrefs(context).edit()
             .putString(KEY_DANGER_PATTERNS, android.text.TextUtils.join("\n", patterns))
             .commit();
     }
 
-    /** True when the user has saved their own pattern list (defaults otherwise). */
+    /** True when the user has saved their own non-empty pattern list. */
     public static boolean hasCustomDangerPatterns(@NonNull Context context) {
-        return getPrefs(context).getString(KEY_DANGER_PATTERNS, null) != null;
+        String raw = getPrefs(context).getString(KEY_DANGER_PATTERNS, null);
+        return raw != null && !raw.trim().isEmpty();
     }
 
     /** Drops the user's pattern list, returning to the built-in defaults. */

@@ -132,9 +132,12 @@ public class BabyOutputFormatterTest {
             BabyAction.OutputFormat.DEVICE_INFO, deviceOutput, "", 0
         );
         assertEquals(BabyOutputFormatter.SummaryKind.DEVICE_INFO, summary.kind);
-        // The architecture is deliberately not surfaced ("aarch64" is
-        // jargon); the answer is the space figures.
-        assertNull(summary.architecture);
+        // The card promises the phone's kind as well as the free space.
+        // The raw machine name is kept; the screen turns it into plain words.
+        assertEquals("aarch64", summary.architecture);
+        assertEquals("arm64", BabyOutputFormatter.deviceKindKey(summary.architecture));
+        assertEquals("x64", BabyOutputFormatter.deviceKindKey("x86_64"));
+        assertEquals("arm32", BabyOutputFormatter.deviceKindKey("armv7l"));
         assertEquals("42G", summary.availableSpace);
         assertEquals("110G", summary.totalSpace);
         assertEquals(62, summary.usedPercent);

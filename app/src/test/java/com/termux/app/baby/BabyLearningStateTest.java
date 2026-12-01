@@ -11,6 +11,7 @@ import android.content.Context;
 import androidx.test.core.app.ApplicationProvider;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.junit.Before;
@@ -117,6 +118,65 @@ public class BabyLearningStateTest {
         assertEquals("pkg upgrade -y", loaded.get(0).command);
         assertNotNull(BabyPreferences.findCustomCommand(context, "custom_1"));
         assertNull(BabyPreferences.findCustomCommand(context, "nope"));
+    }
+
+    @Test
+    public void customCommands_brokenSaveRestoresCompleteEntries() {
+        BabyCustomCommand first = new BabyCustomCommand("custom_1", "Update all", "pkg upgrade -y");
+        BabyCustomCommand second = new BabyCustomCommand("custom_2", "Where", "pwd");
+        BabyPreferences.setCustomCommands(context, Arrays.asList(first, second));
+        String broken = "[{\"id\":\"custom_1\",\"label\":\"Update all\",\"command\":\"pkg upgrade -y\"},{broken";
+        context.getSharedPreferences("termux_baby_prefs", Context.MODE_PRIVATE)
+            .edit().putString("custom_commands", broken).commit();
+
+        List<BabyCustomCommand> loaded = BabyPreferences.getCustomCommands(context);
+        assertEquals(1, loaded.size());
+        assertEquals("custom_1", loaded.get(0).id);
+        assertEquals("pkg upgrade -y", loaded.get(0).command);
+        // The recovered list is written back, so the next open is clean.
+        assertEquals(1, BabyPreferences.getCustomCommands(context).size());
+    }
+
+    @Test
+    public void customCommands_brokenSaveFallsBackToLastGoodCopy() {
+        BabyCustomCommand first = new BabyCustomCommand("custom_1", "Update all", "pkg upgrade -y");
+        BabyPreferences.setCustomCommands(context, Collections.singletonList(first));
+        context.getSharedPreferences("termux_baby_prefs", Context.MODE_PRIVATE)
+            .edit().putString("custom_commands", "NOT JSON").commit();
+
+        List<BabyCustomCommand> loaded = BabyPreferences.getCustomCommands(context);
+        assertEquals(1, loaded.size());
+        assertEquals("custom_1", loaded.get(0).id);
+        assertEquals("pkg upgrade -y", loaded.get(0).command);
+    }
+
+    @Test
+    public void dangerPatterns_blankSaveKeepsDefaults() {
+        List<String> defaults = BabyActionCatalog.defaultDangerPatterns();
+        BabyPreferences.setDangerPatterns(context, Collections.emptyList());
+        assertFalse(BabyPreferences.hasCustomDangerPatterns(context));
+        assertEquals(defaults, BabyPreferences.getDangerPatterns(context));
+
+        context.getSharedPreferences("termux_baby_prefs", Context.MODE_PRIVATE)
+            .edit().putString("danger_patterns", " \n ").commit();
+        assertEquals(defaults, BabyPreferences.getDangerPatterns(context));
+
+        BabyPreferences.setDangerPatterns(context, Collections.singletonList("rm"));
+        assertEquals(Collections.singletonList("rm"), BabyPreferences.getDangerPatterns(context));
+    }
+
+    @Test
+    public void deviceSummary_includesPlainPhoneKind() {
+        String deviceOutput = "aarch64\n"
+            + "Filesystem      Size  Used Avail Use% Mounted on\n"
+            + "/dev/block/dm-5 110G   68G   42G  62% /data\n";
+        BabyOutputFormatter.ParsedSummary summary = BabyOutputFormatter.parse(
+            BabyAction.OutputFormat.DEVICE_INFO, deviceOutput, "", 0
+        );
+        String shown = BabyOutputFormatter.formatForDisplay(context, summary, null);
+        assertTrue(shown.contains("42G"));
+        assertTrue(shown.contains("64-bit ARM"));
+        assertFalse(shown.contains("aarch64"));
     }
 
     @Test

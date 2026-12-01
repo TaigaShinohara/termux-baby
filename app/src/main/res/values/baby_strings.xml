@@ -55,6 +55,11 @@
     <string name="baby_summary_device_info">%1$s free (of %2$s total, %3$d%% used)</string>
     <string name="baby_summary_device_info_no_pct">%1$s free (of %2$s total)</string>
     <string name="baby_summary_device_info_avail_only">%1$s free</string>
+    <string name="baby_summary_device_kind">This phone is %1$s.</string>
+    <string name="baby_device_kind_arm64">64-bit ARM</string>
+    <string name="baby_device_kind_arm32">32-bit ARM</string>
+    <string name="baby_device_kind_x64">64-bit PC</string>
+    <string name="baby_device_kind_x86">32-bit PC</string>
     <string name="baby_summary_update_done">The tool catalog is up to date</string>
     <string name="baby_runner_raw_show">See the raw output</string>
     <string name="baby_runner_raw_hide">Hide the raw output</string>
@@ -66,6 +71,7 @@
     <!-- Friendly Error Translator -->
     <string name="baby_error_command_not_found">This tool is not installed yet.</string>
     <string name="baby_error_network">Cannot reach the internet. Please check Wi-Fi or mobile data.</string>
+    <string name="baby_error_network_permission">The phone blocked this network check. This is not a folder permission. Allow network access, then try again.</string>
     <string name="baby_error_permission">No permission to open this location. Try again in your home folder.</string>
     <string name="baby_error_not_found">That file or folder could not be found.</string>
     <string name="baby_error_timeout">This took too long and was stopped safely. You can try again.</string>

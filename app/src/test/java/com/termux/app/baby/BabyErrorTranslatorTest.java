@@ -87,6 +87,15 @@ public class BabyErrorTranslatorTest {
             BabyErrorTranslator.classify(1, "3 transmitted, 0 received, 100% packet loss", "", false, false).category
         );
         assertEquals(
+            BabyErrorTranslator.ErrorCategory.NETWORK_PERMISSION,
+            BabyErrorTranslator.classify(1, "", "ping: socket: Permission denied", false, false).category
+        );
+        assertEquals(
+            BabyErrorTranslator.ErrorCategory.NETWORK_PERMISSION,
+            BabyErrorTranslator.classify(
+                1, "", "ping: icmp open socket: Operation not permitted", false, false).category
+        );
+        assertEquals(
             BabyErrorTranslator.ErrorCategory.PERMISSION_DENIED,
             BabyErrorTranslator.classify(1, "", "ls: cannot open directory '/root': Permission denied", false, false).category
         );
