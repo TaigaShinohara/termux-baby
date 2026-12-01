@@ -55,6 +55,11 @@
     <string name="baby_summary_device_info">あと %1$s あいてる（ぜんぶで %2$s・%3$d%% 使用中）</string>
     <string name="baby_summary_device_info_no_pct">あと %1$s あいてる（ぜんぶで %2$s）</string>
     <string name="baby_summary_device_info_avail_only">あと %1$s あいてる</string>
+    <string name="baby_summary_device_kind">このスマホの種類は %1$s です。</string>
+    <string name="baby_device_kind_arm64">64ビットのARM</string>
+    <string name="baby_device_kind_arm32">32ビットのARM</string>
+    <string name="baby_device_kind_x86">32ビットのパソコン向け</string>
+    <string name="baby_device_kind_x64">64ビットのパソコン向け</string>
     <string name="baby_summary_update_done">道具のカタログを新しくしました</string>
     <string name="baby_runner_raw_show">生の結果をくわしく見る</string>
     <string name="baby_runner_raw_hide">生の結果をとじる</string>
@@ -66,6 +71,7 @@
     <!-- Friendly Error Translator -->
     <string name="baby_error_command_not_found">まだこの道具が入っていないようです。</string>
     <string name="baby_error_network">インターネットにつながっていないようです。Wi-Fiや通信を確認してみてください。</string>
+    <string name="baby_error_network_permission">通信の確認がスマホに止められました。フォルダの許可ではなく、通信の許可の問題です。通信を許可してから、もう一度試してください。</string>
     <string name="baby_error_permission">この場所を開く許可がありません。ホームフォルダで試してみてください。</string>
     <string name="baby_error_not_found">そのファイルやフォルダが見つかりませんでした。</string>
     <string name="baby_error_timeout">時間がかかりすぎたため安全に止めました。もう一度試せます。</string>

@@ -473,6 +473,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         statusIconView.setVisibility(View.VISIBLE);
 
         boolean isWarning = error.category == BabyErrorTranslator.ErrorCategory.NETWORK_UNREACHABLE
+            || error.category == BabyErrorTranslator.ErrorCategory.NETWORK_PERMISSION
             || error.category == BabyErrorTranslator.ErrorCategory.TIMEOUT
             || error.category == BabyErrorTranslator.ErrorCategory.BOOTSTRAP_NOT_READY
             || error.category == BabyErrorTranslator.ErrorCategory.CANCELLED;

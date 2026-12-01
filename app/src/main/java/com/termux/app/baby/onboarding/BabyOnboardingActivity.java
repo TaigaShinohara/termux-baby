@@ -44,6 +44,7 @@ public class BabyOnboardingActivity extends AppCompatActivity
     private static final String STATE_CURRENT_PAGE = "state_current_page";
     private static final String STATE_SELECTED_GOAL = "state_selected_goal";
     private static final String STATE_HAS_SELECTED_GOAL = "state_has_selected_goal";
+    private static final String STATE_TRY_RUNNING = "state_try_running";
     private static final String STATE_TRY_DONE = "state_try_done";
     private static final String STATE_TRY_FAILED = "state_try_failed";
     private static final String STATE_TRY_SUMMARY = "state_try_summary";
@@ -120,9 +121,10 @@ public class BabyOnboardingActivity extends AppCompatActivity
             String savedGoal = savedInstanceState.getString(STATE_SELECTED_GOAL, BabyPreferences.GOAL_EXPLORE);
             mSelectedGoal = savedGoal != null ? savedGoal : BabyPreferences.GOAL_EXPLORE;
             mHasUserSelectedGoal = savedInstanceState.getBoolean(STATE_HAS_SELECTED_GOAL, false);
-            // A run that was in flight when the activity died never
-            // completes (its executor was shut down) and was never
-            // counted, so it comes back as retryable, not as "running".
+            // A run that was in flight is started again after the views
+            // exist. Rotation itself does not recreate this activity, so
+            // the live run keeps going; this covers a process restart.
+            mTryState.running = savedInstanceState.getBoolean(STATE_TRY_RUNNING, false);
             mTryState.done = savedInstanceState.getBoolean(STATE_TRY_DONE, false);
             mTryState.failed = savedInstanceState.getBoolean(STATE_TRY_FAILED, false);
             mTryState.summary = savedInstanceState.getString(STATE_TRY_SUMMARY, null);
@@ -198,6 +200,9 @@ public class BabyOnboardingActivity extends AppCompatActivity
 
         updateChromeForPage(mCurrentPage);
         mPager.post(() -> mAdapter.onPageBecameVisible(mCurrentPage));
+        if (mTryState.running && !mTryState.done) {
+            mPager.post(this::onTryRunRequested);
+        }
     }
 
     @Override
@@ -206,6 +211,7 @@ public class BabyOnboardingActivity extends AppCompatActivity
         outState.putInt(STATE_CURRENT_PAGE, mCurrentPage);
         outState.putString(STATE_SELECTED_GOAL, mSelectedGoal);
         outState.putBoolean(STATE_HAS_SELECTED_GOAL, mHasUserSelectedGoal);
+        outState.putBoolean(STATE_TRY_RUNNING, mTryState.running && !mTryState.done);
         outState.putBoolean(STATE_TRY_DONE, mTryState.done);
         outState.putBoolean(STATE_TRY_FAILED, mTryState.failed);
         outState.putString(STATE_TRY_SUMMARY, mTryState.summary);

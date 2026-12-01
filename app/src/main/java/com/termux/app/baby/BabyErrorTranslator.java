@@ -51,6 +51,8 @@ public final class BabyErrorTranslator {
     public enum ErrorCategory {
         COMMAND_NOT_FOUND,
         NETWORK_UNREACHABLE,
+        /** A network check was blocked (socket permission), not a folder. */
+        NETWORK_PERMISSION,
         PERMISSION_DENIED,
         FILE_NOT_FOUND,
         TIMEOUT,
@@ -146,14 +148,21 @@ public final class BabyErrorTranslator {
             return new TranslatedError(ErrorCategory.NETWORK_UNREACHABLE, null, null);
         }
 
-        // 3. Permission denied
+        // 3. Network permission. ping on Android fails with
+        // "socket: Permission denied", which is not a folder the user
+        // can open from their home directory.
+        if (isNetworkPermission(lower)) {
+            return new TranslatedError(ErrorCategory.NETWORK_PERMISSION, null, null);
+        }
+
+        // 4. Permission denied (a file or folder)
         if (lower.contains("permission denied")
             || lower.contains("operation not permitted")
             || lower.contains("eacces")) {
             return new TranslatedError(ErrorCategory.PERMISSION_DENIED, null, null);
         }
 
-        // 4. File / directory not found
+        // 5. File / directory not found
         if (lower.contains("no such file or directory")
             || lower.contains("cannot access")
             || lower.contains("does not exist")) {
@@ -161,6 +170,21 @@ public final class BabyErrorTranslator {
         }
 
         return new TranslatedError(ErrorCategory.UNKNOWN, null, null);
+    }
+
+    /**
+     * True when a permission failure is about opening a network socket
+     * (ping, icmp) rather than a file or folder.
+     */
+    static boolean isNetworkPermission(@NonNull String lower) {
+        boolean denied = lower.contains("permission denied")
+            || lower.contains("operation not permitted")
+            || lower.contains("eacces");
+        if (!denied) return false;
+        return lower.contains("socket")
+            || lower.contains("icmp")
+            || lower.contains("network")
+            || lower.contains("ping:");
     }
 
     @Nullable
@@ -194,6 +218,8 @@ public final class BabyErrorTranslator {
                 return context.getString(R.string.baby_error_command_not_found);
             case NETWORK_UNREACHABLE:
                 return context.getString(R.string.baby_error_network);
+            case NETWORK_PERMISSION:
+                return context.getString(R.string.baby_error_network_permission);
             case PERMISSION_DENIED:
                 return context.getString(R.string.baby_error_permission);
             case FILE_NOT_FOUND:

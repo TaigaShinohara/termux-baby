@@ -90,6 +90,7 @@
 
         <activity
             android:name=".app.baby.onboarding.BabyOnboardingActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
             android:exported="false"
             android:label="@string/application_name"
             android:theme="@style/Theme.TermuxBaby.Onboarding" />

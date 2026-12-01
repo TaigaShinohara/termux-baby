@@ -267,16 +267,18 @@ public final class BabyOutputFormatter {
 
     @NonNull
     private static ParsedSummary parseDeviceInfo(@NonNull String stdout) {
-        // The command is `uname -m && df -h "$HOME"`. The uname line is
-        // deliberately NOT surfaced: "aarch64" means nothing to a beginner
-        // (user feedback 2026-11-25 — the result screen read as pure
-        // jargon). The answer this action exists for is the free space.
+        // The command is `uname -m && df -h "$HOME"`. The card promises
+        // both free space and what kind of phone this is, so the machine
+        // name is kept (and later shown in plain words, not as "aarch64").
         String size = null;
         String avail = null;
+        String architecture = null;
         int usedPercent = -1;
 
         for (String rawLine : stdout.split("\\r?\\n")) {
-            String[] cols = WHITESPACE_SPLIT.split(rawLine.trim());
+            String trimmed = rawLine.trim();
+            if (trimmed.isEmpty()) continue;
+            String[] cols = WHITESPACE_SPLIT.split(trimmed);
             // df data line: Filesystem Size Used Avail Use% Mounted on —
             // identified by the numeric percent column (the header's
             // "Use%" does not match). The last match wins.
@@ -289,13 +291,77 @@ public final class BabyOutputFormatter {
                 } catch (NumberFormatException ignored) {
                     usedPercent = -1;
                 }
+                continue;
+            }
+            // uname -m is a single token such as aarch64 or x86_64.
+            if (architecture == null && cols.length == 1
+                && cols[0].matches("[A-Za-z0-9_.+-]+")) {
+                architecture = cols[0];
             }
         }
 
         return new ParsedSummary(
             SummaryKind.DEVICE_INFO, 0, 0, 0, Collections.emptyList(),
-            null, null, avail, null, size, usedPercent
+            null, architecture, avail, null, size, usedPercent
         );
+    }
+
+    /**
+     * Stable kind key for a {@code uname -m} token. Known phones and
+     * emulators become a short key the screen can translate; anything
+     * else is returned unchanged so the kind is still shown.
+     */
+    @Nullable
+    static String deviceKindKey(@Nullable String architecture) {
+        if (architecture == null || architecture.isEmpty()) return null;
+        switch (architecture.toLowerCase(java.util.Locale.US)) {
+            case "aarch64":
+            case "arm64":
+                return "arm64";
+            case "arm":
+            case "armv7l":
+            case "armv8l":
+            case "armeabi":
+            case "armeabi-v7a":
+                return "arm32";
+            case "x86_64":
+            case "amd64":
+                return "x64";
+            case "i686":
+            case "i386":
+            case "x86":
+                return "x86";
+            default:
+                return architecture;
+        }
+    }
+
+    @Nullable
+    private static String deviceKindPhrase(
+        @NonNull Context context,
+        @Nullable String architecture
+    ) {
+        String key = deviceKindKey(architecture);
+        if (key == null) return null;
+        int resId;
+        switch (key) {
+            case "arm64":
+                resId = R.string.baby_device_kind_arm64;
+                break;
+            case "arm32":
+                resId = R.string.baby_device_kind_arm32;
+                break;
+            case "x64":
+                resId = R.string.baby_device_kind_x64;
+                break;
+            case "x86":
+                resId = R.string.baby_device_kind_x86;
+                break;
+            default:
+                return context.getString(R.string.baby_summary_device_kind, key);
+        }
+        return context.getString(
+            R.string.baby_summary_device_kind, context.getString(resId));
     }
 
     @NonNull
@@ -398,24 +464,27 @@ public final class BabyOutputFormatter {
             case NETWORK_OFFLINE:
                 return context.getString(R.string.baby_summary_network_offline);
             case DEVICE_INFO: {
+                String space;
                 if (summary.availableSpace == null) {
-                    return context.getString(R.string.baby_summary_generic_done);
-                }
-                if (summary.totalSpace != null && summary.usedPercent >= 0) {
-                    return context.getString(
+                    space = context.getString(R.string.baby_summary_generic_done);
+                } else if (summary.totalSpace != null && summary.usedPercent >= 0) {
+                    space = context.getString(
                         R.string.baby_summary_device_info,
                         summary.availableSpace, summary.totalSpace, summary.usedPercent
                     );
-                }
-                if (summary.totalSpace != null) {
-                    return context.getString(
+                } else if (summary.totalSpace != null) {
+                    space = context.getString(
                         R.string.baby_summary_device_info_no_pct,
                         summary.availableSpace, summary.totalSpace
                     );
+                } else {
+                    space = context.getString(
+                        R.string.baby_summary_device_info_avail_only, summary.availableSpace
+                    );
                 }
-                return context.getString(
-                    R.string.baby_summary_device_info_avail_only, summary.availableSpace
-                );
+                String kind = deviceKindPhrase(context, summary.architecture);
+                if (kind == null) return space;
+                return space + "\n" + kind;
             }
             case UPDATE_OK:
                 return context.getString(R.string.baby_summary_update_done);
