@@ -1905,10 +1905,6 @@ public final class BabyActionCatalog {
                         break;
                     }
                 }
-                if (AWKS.contains(cmd)
-                    && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
-                    return cmd + " runs commands";
-                }
                 if (SEDS.contains(cmd) && sedRunsCommands(unmask(joinWords(args)))) {
                     return cmd + " runs commands";
                 }
