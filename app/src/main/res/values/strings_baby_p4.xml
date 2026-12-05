@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bootstrap repair: the system folder exists but has no working shell -->
+    <string name="baby_p4_repair_title">The setup looks incomplete</string>
+    <string name="baby_p4_repair_body">The base environment is installed but its shell is missing, so no command can run. This can happen after an interrupted update or when the storage ran full.\n\nYou can reinstall the base environment. Your own files in the home folder are not touched, but programs and settings installed into the system folder (for example with pkg) are replaced. Back up anything important first.\n\nNothing changes unless you choose to reinstall.</string>
+    <string name="baby_p4_repair_action">Reinstall…</string>
+    <string name="baby_p4_repair_keep">Keep as is</string>
+    <string name="baby_p4_repair_confirm_title">Replace the base environment?</string>
+    <string name="baby_p4_repair_confirm_body">Programs installed with pkg will be removed and set up again from scratch. Your home folder is not touched. This cannot be undone, so back up anything you need first.</string>
+    <string name="baby_p4_repair_confirm_yes">Replace</string>
+    <string name="baby_p4_repair_confirm_no">Go back</string>
+    <string name="baby_p4_bootstrap_no_space">There is not enough free storage. Free up some space and try again.</string>
+
+    <!-- Onboarding replay opened from Settings while in Terminal mode -->
+    <string name="baby_p4_onboarding_done">Done</string>
+</resources>

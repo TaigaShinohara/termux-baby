@@ -302,6 +302,14 @@ public class BabyOnboardingPagerAdapter extends PagerAdapter {
             View praiseContainer = pageView.findViewById(R.id.onboarding_praise_container);
             if (!mHasUserSelectedGoal) {
                 praiseContainer.setVisibility(View.INVISIBLE);
+            } else {
+                // Restored after a recreation: the pick is already made, so
+                // the praise that belongs to it must be there as well.
+                TextView praiseText = pageView.findViewById(R.id.onboarding_praise_text);
+                praiseText.setText(getPraiseStringResForGoal(mSelectedGoal));
+                praiseContainer.setAlpha(1f);
+                praiseContainer.setTranslationY(0f);
+                praiseContainer.setVisibility(View.VISIBLE);
             }
         }
     }
@@ -329,9 +337,7 @@ public class BabyOnboardingPagerAdapter extends PagerAdapter {
         MaterialButton runButton = view.findViewById(R.id.onboarding_try_run_button);
         runButton.setOnClickListener(v -> {
             if (mTryState.running || mTryState.done) return;
-            mTryState.running = true;
-            mTryState.failed = false;
-            mTryState.notReady = false;
+            mTryState.startRun(getTryAction().id);
             runButton.setEnabled(false);
             runButton.setText(R.string.baby_onboarding_try_running);
             mListener.onTryRunRequested();
@@ -341,6 +347,9 @@ public class BabyOnboardingPagerAdapter extends PagerAdapter {
 
     /** (Re)fills the try page's command + part meanings for the current goal. */
     public void bindTryPageContent() {
+        // A result belongs to the command that produced it: when the goal
+        // (and so the shown command) changed, start over for the new one.
+        mTryState.syncToAction(getTryAction().id);
         View view = mInstantiatedViews.get(PAGE_TRY);
         if (view == null) return;
         TextView commandView = view.findViewById(R.id.onboarding_try_command);
@@ -366,13 +375,10 @@ public class BabyOnboardingPagerAdapter extends PagerAdapter {
      * it. Success completes the page; failure does NOT — the run button
      * stays as a retry and the success text is never shown for a failure.
      */
-    public void showTryResult(@NonNull String summary, @Nullable String rawOutput, boolean success) {
-        mTryState.running = false;
-        mTryState.done = success;
-        mTryState.failed = !success;
-        mTryState.notReady = false;
-        mTryState.summary = summary;
-        mTryState.rawOutput = rawOutput;
+    public void showTryResult(@NonNull String actionId, @NonNull String summary,
+                              @Nullable String rawOutput, boolean success) {
+        mTryState.finishRun(actionId, summary, rawOutput, success,
+            BabyOnboardingTryState.firstLine(summary));
         View view = mInstantiatedViews.get(PAGE_TRY);
         if (view == null) return;
         renderTryState(view);
@@ -384,9 +390,7 @@ public class BabyOnboardingPagerAdapter extends PagerAdapter {
      * available for when it is ready.
      */
     public void showTryNotReady() {
-        mTryState.running = false;
-        mTryState.failed = false;
-        mTryState.notReady = true;
+        mTryState.markNotReady();
         View view = mInstantiatedViews.get(PAGE_TRY);
         if (view == null) return;
         renderTryState(view);

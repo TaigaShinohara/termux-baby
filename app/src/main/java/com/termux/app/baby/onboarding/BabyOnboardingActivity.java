@@ -13,6 +13,7 @@ import android.view.animation.DecelerateInterpolator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.viewpager.widget.ViewPager;
@@ -21,9 +22,13 @@ import com.google.android.material.button.MaterialButton;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.baby.BabyAction;
+import com.termux.app.baby.BabyCommandExecutor;
 import com.termux.app.baby.BabyPreferences;
 import com.termux.shared.activity.media.AppCompatActivityUtils;
 import com.termux.shared.theme.NightMode;
+
+import java.util.ArrayList;
+import java.util.Map;
 
 /**
  * 3-page first-run onboarding for Termux Baby: the concept ("commands are
@@ -44,14 +49,55 @@ public class BabyOnboardingActivity extends AppCompatActivity
     private static final String STATE_CURRENT_PAGE = "state_current_page";
     private static final String STATE_SELECTED_GOAL = "state_selected_goal";
     private static final String STATE_HAS_SELECTED_GOAL = "state_has_selected_goal";
-    private static final String STATE_TRY_RUNNING = "state_try_running";
     private static final String STATE_TRY_DONE = "state_try_done";
     private static final String STATE_TRY_FAILED = "state_try_failed";
+    private static final String STATE_TRY_NOT_READY = "state_try_not_ready";
     private static final String STATE_TRY_SUMMARY = "state_try_summary";
     private static final String STATE_TRY_RAW = "state_try_raw";
+    private static final String STATE_TRY_RAN_ACTION = "state_try_ran_action";
+    private static final String STATE_TRY_CREDIT_IDS = "state_try_credit_ids";
+    private static final String STATE_TRY_CREDIT_LINES = "state_try_credit_lines";
+    private static final String STATE_FINISHING = "state_finishing";
 
     private static final long CHOICE_LINGER_BEFORE_ADVANCE_MS = 950L;
-    private static final long COMPLETION_PULSE_DELAY_MS = 180L;
+    private static final long NOT_READY_RECHECK_MS = 1500L;
+
+    /**
+     * What runs the try page's command. A seam so the accounting rules can be
+     * tested without a real shell; production uses {@link ExecutorTryRunner}.
+     */
+    public interface TryRunner {
+        /** True once the environment has a shell to run the command in. */
+        boolean isReady();
+
+        /** Starts the command; the callback is invoked on the main thread. */
+        @Nullable
+        BabyCommandExecutor.ExecutionHandle run(
+            @NonNull String command, int timeoutSeconds, @NonNull BabyCommandExecutor.Callback callback);
+
+        void shutdown();
+    }
+
+    private static final class ExecutorTryRunner implements TryRunner {
+        private final BabyCommandExecutor mExecutor = new BabyCommandExecutor();
+
+        @Override
+        public boolean isReady() {
+            return mExecutor.isBootstrapReady();
+        }
+
+        @Nullable
+        @Override
+        public BabyCommandExecutor.ExecutionHandle run(
+            @NonNull String command, int timeoutSeconds, @NonNull BabyCommandExecutor.Callback callback) {
+            return mExecutor.executeAsync(command, timeoutSeconds, callback);
+        }
+
+        @Override
+        public void shutdown() {
+            mExecutor.shutdown();
+        }
+    }
 
     private ViewPager mPager;
     private BabyOnboardingPagerAdapter mAdapter;
@@ -65,7 +111,19 @@ public class BabyOnboardingActivity extends AppCompatActivity
     private Runnable mPendingAutoAdvanceRunnable;
 
     @Nullable
-    private com.termux.app.baby.BabyCommandExecutor mTryExecutor;
+    private TryRunner mTryRunner;
+
+    /** Cancel handle of the run in flight, if any. */
+    @Nullable
+    private BabyCommandExecutor.ExecutionHandle mTryHandle;
+
+    /**
+     * Identifies the current run. A callback that arrives for an older token
+     * (the run was cancelled because the goal changed) is ignored.
+     */
+    private int mTryRunToken = 0;
+
+    private boolean mNotReadyRecheckScheduled = false;
 
     /**
      * Try-run state, held here (not in the adapter) so it survives
@@ -121,14 +179,23 @@ public class BabyOnboardingActivity extends AppCompatActivity
             String savedGoal = savedInstanceState.getString(STATE_SELECTED_GOAL, BabyPreferences.GOAL_EXPLORE);
             mSelectedGoal = savedGoal != null ? savedGoal : BabyPreferences.GOAL_EXPLORE;
             mHasUserSelectedGoal = savedInstanceState.getBoolean(STATE_HAS_SELECTED_GOAL, false);
-            // A run that was in flight is started again after the views
-            // exist. Rotation itself does not recreate this activity, so
-            // the live run keeps going; this covers a process restart.
-            mTryState.running = savedInstanceState.getBoolean(STATE_TRY_RUNNING, false);
+            // A run that was in flight when the state was saved is NOT started
+            // again: it may have finished meanwhile, and re-running it on its
+            // own would count it twice. The user simply taps Run again.
             mTryState.done = savedInstanceState.getBoolean(STATE_TRY_DONE, false);
             mTryState.failed = savedInstanceState.getBoolean(STATE_TRY_FAILED, false);
+            mTryState.notReady = savedInstanceState.getBoolean(STATE_TRY_NOT_READY, false);
             mTryState.summary = savedInstanceState.getString(STATE_TRY_SUMMARY, null);
             mTryState.rawOutput = savedInstanceState.getString(STATE_TRY_RAW, null);
+            mTryState.ranActionId = savedInstanceState.getString(STATE_TRY_RAN_ACTION, null);
+            ArrayList<String> creditIds = savedInstanceState.getStringArrayList(STATE_TRY_CREDIT_IDS);
+            ArrayList<String> creditLines = savedInstanceState.getStringArrayList(STATE_TRY_CREDIT_LINES);
+            if (creditIds != null && creditLines != null && creditIds.size() == creditLines.size()) {
+                for (int i = 0; i < creditIds.size(); i++) {
+                    mTryState.pendingCredits.put(creditIds.get(i), creditLines.get(i));
+                }
+            }
+            mIsFinishingOnboarding = savedInstanceState.getBoolean(STATE_FINISHING, false);
         }
 
         mPager = findViewById(R.id.baby_onboarding_pager);
@@ -165,6 +232,7 @@ public class BabyOnboardingActivity extends AppCompatActivity
                 if (state == ViewPager.SCROLL_STATE_DRAGGING) {
                     // Respect user gesture immediately during choice linger
                     cancelPendingAutoAdvance();
+                    updateChromeForPage(mCurrentPage);
                 }
             }
         });
@@ -200,9 +268,28 @@ public class BabyOnboardingActivity extends AppCompatActivity
 
         updateChromeForPage(mCurrentPage);
         mPager.post(() -> mAdapter.onPageBecameVisible(mCurrentPage));
-        if (mTryState.running && !mTryState.done) {
-            mPager.post(this::onTryRunRequested);
+
+        if (mIsFinishingOnboarding) {
+            // Completion was already committed before this instance was
+            // recreated: finish now instead of showing onboarding again.
+            setResult(RESULT_OK);
+            finishIntoBabyHome();
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // The environment may have become ready while the "preparing" note
+        // was showing (or while the screen was away).
+        scheduleNotReadyRecheck(0L);
+    }
+
+    @Override
+    protected void onPause() {
+        mMainHandler.removeCallbacks(mNotReadyRecheck);
+        mNotReadyRecheckScheduled = false;
+        super.onPause();
     }
 
     @Override
@@ -211,20 +298,34 @@ public class BabyOnboardingActivity extends AppCompatActivity
         outState.putInt(STATE_CURRENT_PAGE, mCurrentPage);
         outState.putString(STATE_SELECTED_GOAL, mSelectedGoal);
         outState.putBoolean(STATE_HAS_SELECTED_GOAL, mHasUserSelectedGoal);
-        outState.putBoolean(STATE_TRY_RUNNING, mTryState.running && !mTryState.done);
+        // Only the bounded (truncated) texts go in: the Bundle is a binder
+        // parcel and must stay small. A run in flight is deliberately not
+        // saved (see onCreate).
         outState.putBoolean(STATE_TRY_DONE, mTryState.done);
         outState.putBoolean(STATE_TRY_FAILED, mTryState.failed);
+        outState.putBoolean(STATE_TRY_NOT_READY, mTryState.notReady);
         outState.putString(STATE_TRY_SUMMARY, mTryState.summary);
         outState.putString(STATE_TRY_RAW, mTryState.rawOutput);
+        outState.putString(STATE_TRY_RAN_ACTION, mTryState.ranActionId);
+        ArrayList<String> creditIds = new ArrayList<>(mTryState.pendingCredits.keySet());
+        ArrayList<String> creditLines = new ArrayList<>(mTryState.pendingCredits.values());
+        outState.putStringArrayList(STATE_TRY_CREDIT_IDS, creditIds);
+        outState.putStringArrayList(STATE_TRY_CREDIT_LINES, creditLines);
+        outState.putBoolean(STATE_FINISHING, mIsFinishingOnboarding);
     }
 
     @Override
     protected void onDestroy() {
         cancelPendingAutoAdvance();
         mMainHandler.removeCallbacksAndMessages(null);
-        if (mTryExecutor != null) {
-            mTryExecutor.shutdown();
-            mTryExecutor = null;
+        mTryRunToken++;
+        if (mTryHandle != null) {
+            mTryHandle.cancel();
+            mTryHandle = null;
+        }
+        if (mTryRunner != null) {
+            mTryRunner.shutdown();
+            mTryRunner = null;
         }
         super.onDestroy();
     }
@@ -243,7 +344,16 @@ public class BabyOnboardingActivity extends AppCompatActivity
     public void onGoalChoiceSelected(@NonNull String goal) {
         mSelectedGoal = goal;
         mHasUserSelectedGoal = true;
-        BabyPreferences.setOnboardingGoal(this, goal);
+        // The pick is NOT written to preferences here: it stays in memory
+        // (and instance state) and is committed once, in completeOnboarding().
+        // Backing out of a replay therefore never changes the saved goal.
+
+        // A run that is still going belongs to the previous command; do not
+        // let its result land under the command that is shown now.
+        if (mTryState.running && !mAdapter.getTryAction().id.equals(mTryState.runningActionId)) {
+            cancelTryRun();
+        }
+        mAdapter.bindTryPageContent();
 
         // Cancel any previous timer to prevent double-advance on rapid taps
         cancelPendingAutoAdvance();
@@ -273,63 +383,97 @@ public class BabyOnboardingActivity extends AppCompatActivity
         }
     }
 
+    /** Test seam: replaces the runner that executes the try command. */
+    @VisibleForTesting
+    public void setTryRunnerForTesting(@Nullable TryRunner runner) {
+        if (mTryRunner != null) mTryRunner.shutdown();
+        mTryRunner = runner;
+    }
+
+    @NonNull
+    private TryRunner getTryRunner() {
+        if (mTryRunner == null) mTryRunner = new ExecutorTryRunner();
+        return mTryRunner;
+    }
+
     /**
      * Runs the try page's real command on a background thread and shows the
      * outcome: friendly summary + the raw output, exactly like the runner
-     * sheet on Home. A success is recorded as the item's first run, so the
-     * home card already carries its first result when the user arrives.
+     * sheet on Home. A success is only staged here; it is written to the
+     * Home card (run count, first result) when onboarding completes.
      */
     @Override
     public void onTryRunRequested() {
         if (mTryState.done) return;
         final BabyAction action = mAdapter.getTryAction();
         final String command = mAdapter.getTryCommand();
-        if (mTryExecutor == null) {
-            mTryExecutor = new com.termux.app.baby.BabyCommandExecutor();
-        }
-        final com.termux.app.baby.BabyCommandExecutor executor = mTryExecutor;
+        final TryRunner runner = getTryRunner();
         // Gate on the environment: while the bootstrap is still being
         // extracted there is no shell to run, and the attempt would only
         // fail. Say it is still preparing instead and keep the retry.
-        if (!executor.isBootstrapReady()) {
+        if (!runner.isReady()) {
             mAdapter.showTryNotReady();
+            scheduleNotReadyRecheck(NOT_READY_RECHECK_MS);
             return;
         }
-        executor.executeAsync(command, action.timeoutSeconds,
-            new com.termux.app.baby.BabyCommandExecutor.Callback() {
-                @Override
-                public void onOutputChunk(@NonNull String output) {
-                }
+        final int token = ++mTryRunToken;
+        mTryHandle = runner.run(command, action.timeoutSeconds, new BabyCommandExecutor.Callback() {
+            @Override
+            public void onOutputChunk(@NonNull String output) {
+            }
 
-                @Override
-                public void onComplete(
-                    @NonNull com.termux.app.baby.BabyCommandExecutor.ExecutionResult result) {
-                    if (isFinishing() || isDestroyed()) return;
-                    String summary;
-                    if (result.isSuccess()) {
-                        com.termux.app.baby.BabyOutputFormatter.ParsedSummary parsed =
-                            com.termux.app.baby.BabyOutputFormatter.parse(
-                                action.outputFormat, result.stdout, result.stderr, result.exitCode);
-                        summary = com.termux.app.baby.BabyOutputFormatter.formatForDisplay(
-                            BabyOnboardingActivity.this, parsed, getString(action.titleResId));
-                        BabyPreferences.incrementRunCount(
-                            BabyOnboardingActivity.this, action.id);
-                        BabyPreferences.setFirstActionCompleted(
-                            BabyOnboardingActivity.this, true);
-                        // The home card carries this first result on arrival.
-                        String oneLine = summary;
-                        int newline = oneLine.indexOf('\n');
-                        if (newline >= 0) oneLine = oneLine.substring(0, newline);
-                        BabyPreferences.setLastResult(
-                            BabyOnboardingActivity.this, action.id, true, oneLine.trim());
-                    } else {
-                        summary = com.termux.app.baby.BabyErrorTranslator.getFriendlyMessage(
-                            BabyOnboardingActivity.this,
-                            com.termux.app.baby.BabyErrorTranslator.classify(result));
-                    }
-                    mAdapter.showTryResult(summary, result.getCombinedOutput(), result.isSuccess());
+            @Override
+            public void onComplete(@NonNull BabyCommandExecutor.ExecutionResult result) {
+                if (isFinishing() || isDestroyed()) return;
+                // Cancelled (goal changed) or superseded: not this screen's result any more.
+                if (token != mTryRunToken) return;
+                mTryHandle = null;
+                String summary;
+                if (result.isSuccess()) {
+                    com.termux.app.baby.BabyOutputFormatter.ParsedSummary parsed =
+                        com.termux.app.baby.BabyOutputFormatter.parse(
+                            action.outputFormat, result.stdout, result.stderr, result.exitCode);
+                    summary = com.termux.app.baby.BabyOutputFormatter.formatForDisplay(
+                        BabyOnboardingActivity.this, parsed, getString(action.titleResId));
+                } else {
+                    summary = com.termux.app.baby.BabyErrorTranslator.getFriendlyMessage(
+                        BabyOnboardingActivity.this,
+                        com.termux.app.baby.BabyErrorTranslator.classify(result));
                 }
-            });
+                mAdapter.showTryResult(action.id, summary, result.getCombinedOutput(), result.isSuccess());
+            }
+        });
+    }
+
+    /** Abandons the run in flight without recording anything. */
+    private void cancelTryRun() {
+        mTryRunToken++;
+        if (mTryHandle != null) {
+            mTryHandle.cancel();
+            mTryHandle = null;
+        }
+        mTryState.cancelRun();
+    }
+
+    private final Runnable mNotReadyRecheck = new Runnable() {
+        @Override
+        public void run() {
+            mNotReadyRecheckScheduled = false;
+            if (isFinishing() || isDestroyed() || !mTryState.notReady) return;
+            if (getTryRunner().isReady()) {
+                // Ready now: drop the "preparing" note; the user taps Run.
+                mTryState.notReady = false;
+                mAdapter.bindTryPageContent();
+            } else {
+                scheduleNotReadyRecheck(NOT_READY_RECHECK_MS);
+            }
+        }
+    };
+
+    private void scheduleNotReadyRecheck(long delayMs) {
+        if (!mTryState.notReady || mNotReadyRecheckScheduled) return;
+        mNotReadyRecheckScheduled = true;
+        mMainHandler.postDelayed(mNotReadyRecheck, delayMs);
     }
 
     private void cancelPendingAutoAdvance() {
@@ -346,15 +490,22 @@ public class BabyOnboardingActivity extends AppCompatActivity
         // Skip button: always visible on Pages 1..6, hidden on final CTA page
         mSkipButton.setVisibility(position == BabyOnboardingPagerAdapter.PAGE_CTA ? View.INVISIBLE : View.VISIBLE);
 
-        // Next / Start button: strictly hidden on the 3-choice page so tapping a choice IS the forward action
-        if (position == BabyOnboardingPagerAdapter.PAGE_CHOICE) {
+        // Next / Start button: hidden on the 3-choice page while the tap itself is the forward
+        // action. Once a goal is picked and no auto-advance is pending (e.g. the screen was
+        // rebuilt after the pick), Next is shown so the user is never stuck on this page.
+        boolean choicePending = position == BabyOnboardingPagerAdapter.PAGE_CHOICE
+            && !(mHasUserSelectedGoal && mPendingAutoAdvanceRunnable == null);
+        if (choicePending) {
             mNextButton.setVisibility(View.INVISIBLE);
             mNextButton.setEnabled(false);
         } else {
             mNextButton.setVisibility(View.VISIBLE);
             mNextButton.setEnabled(true);
             if (position == BabyOnboardingPagerAdapter.PAGE_CTA) {
-                mNextButton.setText(R.string.baby_onboarding_start);
+                // A replay opened from Settings in Terminal mode does not open Easy Home.
+                boolean staysInProMode = mWasAlreadyCompleted && !BabyPreferences.isBabyMode(this);
+                mNextButton.setText(staysInProMode
+                    ? R.string.baby_p4_onboarding_done : R.string.baby_onboarding_start);
             } else {
                 mNextButton.setText(R.string.baby_onboarding_next);
             }
@@ -364,14 +515,18 @@ public class BabyOnboardingActivity extends AppCompatActivity
     private void completeOnboarding(boolean celebratedFinish) {
         if (mIsFinishingOnboarding) return;
         mIsFinishingOnboarding = true;
+        cancelTryRun();
 
-        // Only write the goal when the user actually picked one in this
-        // run — it is already persisted at pick time, and writing the
-        // in-memory default here would clobber a previously saved goal
-        // when onboarding is skipped or replayed.
+        // Everything the user did in this run is committed here, once. Backing
+        // out earlier (Back at the first page, Home, process death) leaves the
+        // saved goal and the run counts exactly as they were.
+        //
+        // The goal first: while onboarding is not yet completed it leads the
+        // default pin set; during a replay the current pins get snapshotted.
         if (mHasUserSelectedGoal) {
             BabyPreferences.setOnboardingGoal(this, mSelectedGoal);
         }
+        persistTryCredits();
         BabyPreferences.setOnboardingCompleted(this, true);
         // First run lands in Baby Mode; a replay from Settings must not
         // force a Pro-mode user back into Baby Mode.
@@ -381,12 +536,26 @@ public class BabyOnboardingActivity extends AppCompatActivity
 
         setResult(RESULT_OK);
 
-        if (celebratedFinish && BabyPreferences.areAnimationsEnabled(this)) {
+        // Finish right away: the state change must not wait for an animation
+        // (a configuration change in between would drop the delayed finish and
+        // show an already completed onboarding again).
+        if (celebratedFinish) {
             pulseButtonLightly(mNextButton);
-            mMainHandler.postDelayed(this::finishIntoBabyHome, COMPLETION_PULSE_DELAY_MS);
-        } else {
-            finishIntoBabyHome();
         }
+        finishIntoBabyHome();
+    }
+
+    /** Writes the staged successful try runs to the Home cards, once each. */
+    private void persistTryCredits() {
+        if (mTryState.pendingCredits.isEmpty()) return;
+        for (Map.Entry<String, String> credit : mTryState.pendingCredits.entrySet()) {
+            BabyPreferences.incrementRunCount(this, credit.getKey());
+            String line = credit.getValue();
+            BabyPreferences.setLastResult(this, credit.getKey(), true,
+                line == null || line.isEmpty() ? null : line);
+        }
+        BabyPreferences.setFirstActionCompleted(this, true);
+        mTryState.pendingCredits.clear();
     }
 
     private void finishIntoBabyHome() {
