@@ -13,6 +13,7 @@ on:
 jobs:
   testing:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
     - name: Clone repository
       uses: actions/checkout@v6
@@ -21,15 +22,31 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '17'
+    # Caches ~/.gradle (dependencies, wrapper, build cache). Read-only on pull
+    # requests so branches cannot poison the cache of master.
+    - name: Setup Gradle (dependency cache)
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+    # Robolectric downloads its android-all runtime jars into ~/.m2 at test
+    # time; Maven Central answers 429 often enough to make CI flaky.
+    - name: Cache Robolectric runtime jars (~/.m2)
+      uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository
+        key: robolectric-m2-${{ hashFiles('app/build.gradle', 'app/src/test/**/*.java', 'app/src/test/**/*.kt') }}
+        restore-keys: |
+          robolectric-m2-
     - name: Execute tests
       run: |
-        ./gradlew test
+        .github/scripts/gradle-retry.sh test
 
   # The release variant (R8 minification) and lint only ever ran when a release was
   # published. Build the unsigned release and run lint on every pull request so
   # shrinker, lint and string-format problems are caught before release time.
   release-build-and-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
     - name: Clone repository
       uses: actions/checkout@v6
@@ -38,9 +55,13 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '17'
+    - name: Setup Gradle (dependency cache)
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-read-only: ${{ github.ref != 'refs/heads/master' }}
     - name: Lint (debug) and assemble minified release (unsigned)
       run: |
-        ./gradlew :app:lintDebug :app:assembleRelease
+        .github/scripts/gradle-retry.sh :app:lintDebug :app:assembleRelease
     - name: Attach lint report
       if: failure()
       uses: actions/upload-artifact@v6
