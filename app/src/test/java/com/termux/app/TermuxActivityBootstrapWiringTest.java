@@ -123,6 +123,21 @@ public class TermuxActivityBootstrapWiringTest {
         assertTrue(started.await(5, TimeUnit.SECONDS));
         first.pause().stop().destroy();
 
+        // The service's own onCreate (foreground notification, wake locks) is not
+        // what is under test: build it without it and give it the shell manager,
+        // which is all onServiceConnected reads for an empty session list.
+        TermuxService service = new TermuxService();
+        Field shellManager = TermuxService.class.getDeclaredField("mShellManager");
+        shellManager.setAccessible(true);
+        shellManager.set(service, com.termux.shared.termux.shell.TermuxShellManager.init(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext()));
+        // bindService() in onCreate delivers onServiceConnected through the main
+        // looper; hand it this service instead of Robolectric's null binder.
+        android.app.Application app = androidx.test.core.app.ApplicationProvider.getApplicationContext();
+        org.robolectric.Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
+            new ComponentName(app, TermuxService.class),
+            service.onBind(new Intent(app, TermuxService.class)));
+
         // onStart/onResume need a connected service (the client callbacks use
         // it), so only create() runs; the "visible" flag onStart would set is
         // set directly, which is the state onServiceConnected checks.
@@ -132,23 +147,7 @@ public class TermuxActivityBootstrapWiringTest {
         Field visible = TermuxActivity.class.getDeclaredField("mIsVisible");
         visible.setAccessible(true);
         visible.setBoolean(activity, true);
-        // The service's own onCreate (foreground notification, wake locks) is not
-        // what is under test: build it without it and give it the shell manager,
-        // which is all onServiceConnected reads for an empty session list.
-        TermuxService service = new TermuxService();
-        Field shellManager = TermuxService.class.getDeclaredField("mShellManager");
-        shellManager.setAccessible(true);
-        shellManager.set(service, com.termux.shared.termux.shell.TermuxShellManager.init(activity.getApplicationContext()));
-        try {
-            activity.onServiceConnected(new ComponentName(activity, TermuxService.class),
-                service.onBind(new Intent(activity, TermuxService.class)));
-        } catch (RuntimeException e) {
-            // Surface the real stack in the CI log (the runner prints only the test frame).
-            java.io.StringWriter trace = new java.io.StringWriter();
-            e.printStackTrace(new java.io.PrintWriter(trace));
-            throw new AssertionError("onServiceConnected threw: " + trace, e);
-        }
-        idle();
+        idle(); // onServiceConnected arrives here, as it does on a real recreation
 
         assertTrue("the activity waits for the install", getBooleanField(activity, "mIsBootstrapSetupRunning"));
         assertEquals("it joined instead of starting a second install", 1, workCalls.get());
