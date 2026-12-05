@@ -1816,17 +1816,6 @@ public final class BabyActionCatalog {
             // the quoted operators are real operators there, so judge the unmasked text as a
             // command line of its own. A plain command (git, grep, python3 -c ...) keeps its
             // quoted text as text.
-            boolean carrier = false;
-            for (int ci : candidates) {
-                if (runsText(baseName(w.get(ci)))) carrier = true;
-            }
-            if (carrier) {
-                String text = joinWords(w);
-                if (text.indexOf(MASK) >= 0) {
-                    String inner = assessDangerNormalized(unmask(text), patterns, depth + 1);
-                    if (inner != null) return inner;
-                }
-            }
             boolean sawDownloader = false;
             for (int ci : candidates) {
                 String commandWord = w.get(ci);
