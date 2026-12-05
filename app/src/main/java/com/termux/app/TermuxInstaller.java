@@ -861,6 +861,12 @@ final class TermuxInstaller {
                     // Nothing is deleted here: setup looks at the prefix again
                     // and only an empty one is installed into. A kept or
                     // broken prefix is offered for repair, with confirmation.
+                    // After a failed repair, go back through the same gate as the
+                    // first attempt (background tasks, Baby runs, open windows).
+                    if (wasRepair && activity instanceof TermuxActivity) {
+                        ((TermuxActivity) activity).retryUserRepair();
+                        return;
+                    }
                     TermuxInstaller.setupBootstrapIfNeeded(activity, whenDone);
                 }));
         });

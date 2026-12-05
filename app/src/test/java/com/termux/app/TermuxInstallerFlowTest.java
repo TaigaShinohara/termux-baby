@@ -305,10 +305,21 @@ public class TermuxInstallerFlowTest {
         first.pause().stop().destroy();
         work.countDown();
 
+        // Deterministic: the install thread must have finished (and parked its
+        // failure) before the second activity exists, so the parked-failure path
+        // is the one under test and no ProgressDialog join can interleave.
+        awaitMain(() -> !TermuxInstaller.isInstallRunning());
+
         ActivityController<BabyOnboardingActivity> second = host();
         AtomicInteger secondDone = new AtomicInteger();
+        // Nothing runs any more, so this can only consume the parked failure
+        // (it returns false until the failure has been parked).
         awaitMain(() -> TermuxInstaller.joinRunningInstallOrReportFailure(second.get(), secondDone::incrementAndGet));
-        ShadowLooper.idleMainLooper();
+        // ProgressDialog is an AlertDialog too: wait for the real error dialog.
+        awaitMain(() -> {
+            AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+            return latest != null && latest.isShowing() && !(latest instanceof android.app.ProgressDialog);
+        });
 
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(dialog.isShowing());

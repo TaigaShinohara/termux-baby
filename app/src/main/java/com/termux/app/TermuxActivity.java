@@ -258,10 +258,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean mOnboardingCancelledAwaitingIntent;
 
     /**
-     * The user left onboarding on purpose (Back on its first page) during this
-     * process. A recreation (dark mode, font, language) must not bring it back.
+     * The user left onboarding on purpose (Back on its first page) in this
+     * activity instance. Scoped to the instance and its saved state, so a
+     * recreation (dark mode, font, language) does not bring onboarding back,
+     * but a fresh launcher start does until onboarding is completed.
      */
-    private static volatile boolean sOnboardingUserExited;
+    private boolean mOnboardingUserExited;
 
     /** Optional extra a deliberate Back exit of onboarding may set; never re-shown then. */
     static final String EXTRA_ONBOARDING_USER_DISMISSED = BabyOnboardingActivity.EXTRA_ONBOARDING_USER_EXITED;
@@ -293,6 +295,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean mIsOnboardingRequested;
     private boolean mIsBabyEnvironmentReady;
     private static final String ARG_ONBOARDING_IN_PROGRESS = "onboarding_in_progress";
+    private static final String ARG_ONBOARDING_USER_EXITED = "onboarding_user_exited";
     private boolean mIsBootstrapSetupRunning = false;
     /** When the "setup is incomplete" repair offer was last shown or declined (0 = never). */
     private long mRepairOfferAt = 0L;
@@ -323,6 +326,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (savedInstanceState != null) {
             mIsActivityRecreated = savedInstanceState.getBoolean(ARG_ACTIVITY_RECREATED, false);
             mIsOnboardingInProgress = savedInstanceState.getBoolean(ARG_ONBOARDING_IN_PROGRESS);
+            mOnboardingUserExited = savedInstanceState.getBoolean(ARG_ONBOARDING_USER_EXITED);
             String[] closing = savedInstanceState.getStringArray(ARG_CLOSE_REQUESTED);
             if (closing != null) mCloseRequestedHandles.addAll(Arrays.asList(closing));
         }
@@ -411,7 +415,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         Intent launch = getIntent();
         boolean showSessionAsked = launch != null && launch.getBooleanExtra(EXTRA_SHOW_SESSION, false);
-        mIsOnboardingRequested = !mIsOnboardingInProgress && !sOnboardingUserExited
+        mIsOnboardingRequested = !mIsOnboardingInProgress && !mOnboardingUserExited
             && !showSessionAsked
             && BabyOnboardingActivity.shouldShowOnboarding(this);
     }
@@ -576,6 +580,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         saveTerminalToolbarTextInput(savedInstanceState);
         savedInstanceState.putBoolean(ARG_ACTIVITY_RECREATED, true);
         savedInstanceState.putBoolean(ARG_ONBOARDING_IN_PROGRESS, mIsOnboardingInProgress);
+        savedInstanceState.putBoolean(ARG_ONBOARDING_USER_EXITED, mOnboardingUserExited);
         savedInstanceState.putStringArray(ARG_CLOSE_REQUESTED,
             mCloseRequestedHandles.toArray(new String[0]));
         // Open sheet / typed-but-unsent dialog text survive recreation (the
@@ -604,7 +609,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             && !BabyPreferences.isOnboardingCompleted(this)) {
             mIsOnboardingInProgress = false;
             mOnboardingCancelledAwaitingIntent = false;
-            mIsOnboardingRequested = !showSessionAsked && !sOnboardingUserExited;
+            mIsOnboardingRequested = !showSessionAsked && !mOnboardingUserExited;
         }
 
         if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null) {
@@ -1990,6 +1995,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             .create());
     }
 
+    /** "Try again" after a failed in-app repair: re-enter the repair gate (round-4 L-1). */
+    void retryUserRepair() {
+        // The failed install has ended; its flag would otherwise block the gate.
+        mIsBootstrapSetupRunning = false;
+        startUserRepair();
+    }
+
     private void startUserRepair() {
         if (mTermuxService == null || mIsBootstrapSetupRunning || isFinishing() || isDestroyed()) return;
         int tasks = TermuxShellManager.getShellManager().mTermuxTasks.size();
@@ -2226,7 +2238,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             // intent (onNewIntent) decides, unless it was a deliberate exit.
             boolean userDismissed = data != null
                 && data.getBooleanExtra(EXTRA_ONBOARDING_USER_DISMISSED, false);
-            if (userDismissed) sOnboardingUserExited = true;
+            if (userDismissed) mOnboardingUserExited = true;
             mOnboardingCancelledAwaitingIntent = resultCode == RESULT_CANCELED
                 && !userDismissed && !BabyPreferences.isOnboardingCompleted(this);
             applyModeUi(BabyPreferences.isBabyMode(this), false);
