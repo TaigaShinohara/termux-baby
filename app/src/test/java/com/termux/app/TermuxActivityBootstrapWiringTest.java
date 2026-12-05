@@ -1,0 +1,147 @@
+package com.termux.app;
+
+import android.app.AlertDialog;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.os.Bundle;
+
+import com.termux.app.baby.onboarding.BabyOnboardingActivity;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.lang.reflect.Field;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * Wiring of the real {@link TermuxActivity} to the bootstrap installer, with the
+ * extraction replaced by a fake and the service created by Robolectric (no
+ * terminal session is ever started: the fake install fails, so the activity
+ * never reaches its "create the first session" step).
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class TermuxActivityBootstrapWiringTest {
+
+    @Before
+    public void setUp() {
+        TermuxInstaller.resetForTesting();
+        ShadowDialog.reset();
+    }
+
+    @After
+    public void tearDown() {
+        TermuxInstaller.resetForTesting();
+    }
+
+    private static void awaitMain(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            ShadowLooper.idleMainLooper();
+            if (condition.getAsBoolean()) return;
+            Thread.sleep(10);
+        }
+        throw new AssertionError("condition not reached in time");
+    }
+
+    private static android.app.Activity dialogActivity(AlertDialog dialog) {
+        android.content.Context context = dialog.getContext();
+        while (context instanceof android.content.ContextWrapper && !(context instanceof android.app.Activity)) {
+            context = ((android.content.ContextWrapper) context).getBaseContext();
+        }
+        return (android.app.Activity) context;
+    }
+
+    private static boolean getBooleanField(Object target, String name) throws Exception {
+        Field f = TermuxActivity.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.getBoolean(target);
+    }
+
+    /**
+     * setupBootstrapIfNeeded -> joinIfRunning on recreation: an install started
+     * by an earlier (now destroyed) instance is joined by the new TermuxActivity
+     * when its service connects, and the failure is reported in that activity.
+     */
+    @Test
+    public void recreatedTermuxActivityJoinsTheRunningInstallAndShowsItsFailure() throws Exception {
+        final CountDownLatch started = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicInteger workCalls = new java.util.concurrent.atomic.AtomicInteger();
+        TermuxInstaller.setInstallWorkForTesting((context, replaceExisting) -> {
+            workCalls.incrementAndGet();
+            started.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            throw new java.io.IOException("write failed: ENOSPC (No space left on device)");
+        });
+
+        // The earlier instance starts the install and is destroyed (recreation).
+        ActivityController<BabyOnboardingActivity> first =
+            Robolectric.buildActivity(BabyOnboardingActivity.class).setup();
+        TermuxInstaller.startInstall(first.get(), () -> { }, false);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        first.pause().stop().destroy();
+
+        ActivityController<TermuxActivity> controller =
+            Robolectric.buildActivity(TermuxActivity.class).create().start().resume().visible();
+        TermuxActivity activity = controller.get();
+        ServiceController<TermuxService> service = Robolectric.buildService(TermuxService.class).create();
+        activity.onServiceConnected(new ComponentName(activity, TermuxService.class),
+            service.get().onBind(new Intent(activity, TermuxService.class)));
+        ShadowLooper.idleMainLooper();
+
+        assertTrue("the activity waits for the install", getBooleanField(activity, "mIsBootstrapSetupRunning"));
+        assertEquals("it joined instead of starting a second install", 1, workCalls.get());
+
+        release.countDown();
+        awaitMain(() -> {
+            AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+            return latest != null && latest.isShowing() && !(latest instanceof android.app.ProgressDialog);
+        });
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("the failure belongs to the live TermuxActivity", activity, dialogActivity(dialog));
+        assertTrue(dialog.isShowing());
+    }
+
+    /**
+     * L-2: a deliberate onboarding exit survives a recreation (saved state) but
+     * is not remembered by a fresh activity instance.
+     */
+    @Test
+    public void deliberateOnboardingExitSurvivesRecreationButNotAFreshStart() throws Exception {
+        ActivityController<TermuxActivity> first = Robolectric.buildActivity(TermuxActivity.class).create();
+        assertTrue("onboarding is requested on a first start", getBooleanField(first.get(), "mIsOnboardingRequested"));
+
+        Intent exited = new Intent()
+            .putExtra(TermuxActivity.EXTRA_ONBOARDING_USER_DISMISSED, true);
+        first.get().onActivityResult(BabyOnboardingActivity.REQUEST_CODE_ONBOARDING,
+            android.app.Activity.RESULT_CANCELED, exited);
+        Bundle saved = new Bundle();
+        first.saveInstanceState(saved);
+
+        ActivityController<TermuxActivity> recreated =
+            Robolectric.buildActivity(TermuxActivity.class).create(saved);
+        assertFalse("a recreation must not bring onboarding back",
+            getBooleanField(recreated.get(), "mIsOnboardingRequested"));
+
+        ActivityController<TermuxActivity> fresh = Robolectric.buildActivity(TermuxActivity.class).create();
+        assertTrue("a fresh launcher start shows it again",
+            getBooleanField(fresh.get(), "mIsOnboardingRequested"));
+    }
+}
