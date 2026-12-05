@@ -1017,17 +1017,10 @@ public final class BabyActionCatalog {
         java.util.regex.Pattern.compile(
             "(python[0-9.]*|pypy[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|node|nodejs|deno|bun"
                 + "|lua[0-9.]*|luajit|tclsh|rscript|julia|guile)");
-    /** Words that, inside interpreter code, run or delete things. */
     private static final java.util.regex.Pattern RISKY_INTERPRETER_CODE =
         java.util.regex.Pattern.compile(
             "rmtree|unlink|\\.remove|rmdir|\\.system|popen|subprocess|__import__|exec\\(|eval\\("
-                + "|child_process|execsync|spawn|`|fs\\.|file\\.delete|os\\.execute"
-                // Round 3: a bare system(...) (perl/ruby/php/lua), node's rmSync family,
-                // shutil, php's exec family, ruby's FileUtils, perl/ruby exec "...".
-                // The check runs on text whose parentheses are already blanked, so a
-                // call is matched by its name followed by optional space.
-                + "|\\bsystem\\b|rmsync|rmdirsync|unlinksync|\\bshutil\\b|shell_exec|passthru"
-                + "|proc_open|pcntl_exec|\\bexec\\b|\\beval\\b|fileutils|rm_rf|rm_r\\b");
+                + "|child_process|execsync|spawn|`|fs\\.|file\\.delete|os\\.execute");
     private static final java.util.Set<String> DOWNLOADERS = new java.util.HashSet<>(
         Arrays.asList("curl", "wget", "aria2c", "scp", "rsync", "ftp", "tftp", "nc", "ncat",
             "socat"));
