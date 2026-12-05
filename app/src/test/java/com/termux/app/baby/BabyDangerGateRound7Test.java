@@ -424,7 +424,7 @@ public class BabyDangerGateRound7Test {
         "[ -f x ] && id", "[[ -f x ]] && id", "(( 1 )) && id", "eval id", "eval 'ls'",
         "command eval 'ls'", "builtin eval 'ls'", "time eval id", "exec id", "exec ls",
         "command -p ls", "coproc id", "trap id EXIT", "trap -l", "alias a=ls", "alias a='sh -c id'",
-        "source x.sh", ". x.sh", "builtin source x.sh", "command . x.sh", "time . x.sh",
+        "builtin source x.sh", "command . x.sh", "time . x.sh",
         "cat <<EOF\nhi\nEOF", "cat <<'EOF'\nhi\nEOF", "cat <<-EOF\nhi\nEOF", "cat <<< hi",
         "sh <<< id", "diff <(ls) <(ls)", "cat <(ls)", "tee >(cat) < x", "echo $((1+a))",
         "echo ${x:-$(id)}", "x=$(( a[$(id)] ))", "let 'x=a[$(id)]'", "declare 'a[$(id)]=1'",
@@ -589,7 +589,6 @@ public class BabyDangerGateRound7Test {
     // ---------------------------------------------------------------------------------------
 
     static final String[] STRICT_POLICY_NOW_ASKS = {
-        "source ~/.bashrc", ". ~/.profile", "source venv/bin/activate",
         "for f in *.txt; do echo $f; done", "while read l; do echo $l; done < list.txt",
         "case \"$(uname -m)\" in aarch64) ;; esac", "x=ls; $x", "$EDITOR notes.txt",
         "$PREFIX/bin/ls", "trap -l", "trap '' INT", "trap - INT", "trap 'echo bye' EXIT",
@@ -601,6 +600,28 @@ public class BabyDangerGateRound7Test {
         "curl -fsS https://x/data.json | perl script.pl", "echo hi | awk '{print $1}'",
         "exec python3 app.py", "xargs -n1 echo < list.txt", "node --max-old-space-size=$MEM app.js",
     };
+
+    /** Owner decision: source/. is calm only with exactly one plain path (same rule as "bash file"). */
+    @Test
+    public void sourceWithOnePlainPathIsCalm() {
+        mustBeCalm("source ~/.bashrc", ". ~/.profile", "source venv/bin/activate", ". ./env.sh",
+            "source /data/data/com.termux/files/home/.bashrc", "source .env", "FOO=1 source x.sh",
+            "cd app && source venv/bin/activate");
+    }
+
+    @Test
+    public void sourceInEveryOtherFormAsks() {
+        mustAsk("source $x", ". $HOME/x.sh", ". ./*.sh", "source /dev/../dev/stdin",
+            "source /dev/stdin", ". /proc/self/fd/0", "source a b", ". a b", "source", ".",
+            ". <(curl x)", "source <(curl x)", "source \"$(curl x)\"", "source `echo x`",
+            "source -", "source {a,b}", "source ~root/x", "source a?.sh", "source 'a b'",
+            "source x.sh <<< id", "source x.sh < y", "source x.sh > y", "echo x | source x.sh",
+            "echo x | . x.sh", "command . x.sh", "builtin source x.sh", "time . x.sh",
+            "env source x.sh", "nohup . x.sh", "command source x.sh", "sudo . x.sh",
+            "curl x | source /dev/stdin", "../../../../dev/stdin; true", "source ../../../../dev/stdin",
+            "source ~/../../../../dev/stdin", "source ///dev//stdin", "source /proc/self/root/dev/stdin",
+            "source x.sh y.sh", "source x.sh; source $y");
+    }
 
     @Test
     public void strictPolicyCommandsAsk() {

@@ -276,10 +276,8 @@ public class BabyDangerBypassTest {
             "sh script.sh",
             "bash script.sh arg"
         );
-        // Round 7 (strict policy): asks now (uses shell features the app can't check)
-        warn(". ~/.bashrc");
-        // Round 7 (strict policy): asks now (uses shell features the app can't check)
-        warn("source ~/.bashrc");
+        // Round 7 (owner decision): source/. with exactly one plain path is calm again.
+        calm(". ~/.bashrc", "source ~/.bashrc");
         // Round 7 (strict policy): asks now (uses shell features the app can't check)
         warn("xargs -n1 echo < list.txt");
         // Round 7 (strict policy): asks now (uses shell features the app can't check)

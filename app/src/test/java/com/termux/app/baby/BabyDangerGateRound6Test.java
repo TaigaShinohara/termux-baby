@@ -578,7 +578,7 @@ public class BabyDangerGateRound6Test {
         "python3 --version",
         "python3 -m http.server 8000",
         "python3 -m venv venv",
-        // Round 7 (strict policy): "source venv/bin/activate" moved to the Round 7 must-ask table.
+        "source venv/bin/activate",
         "node app.js",
         "node --version",
         "npm install",
@@ -644,7 +644,7 @@ public class BabyDangerGateRound6Test {
         "termux-open-url https://example.com",
         "export PATH=$PATH:~/bin",
         "export PATH=\"$HOME/bin:$PATH\"",
-        // Round 7 (strict policy): "source ~/.bashrc" moved to the Round 7 must-ask table.
+        "source ~/.bashrc",
         "mkdir proj && cd proj",
         "git clone https://github.com/user/repo && cd repo",
         "gcc hello.c -o hello && ./hello",

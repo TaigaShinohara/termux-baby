@@ -530,6 +530,17 @@ final class BabyDangerPrecheck {
             idx++;
         }
         if (idx >= n) return null;
+        boolean stageLine = c.sep.equals("|") || c.sep.equals("|&");
+        W head = w.get(idx);
+        if (!head.live && (head.v.equals(".") || head.v.equals("source"))) {
+            // Round 7 (owner decision): "source FILE" is as trusting as "bash FILE". It is calm
+            // only as the command itself (no wrapper), in no pipeline, with no redirect, and
+            // exactly one plain file path that is not the standard input or under /dev, /proc, /sys.
+            if (stageLine || c.hasTarget || n - idx != 2) return UNCHECKABLE;
+            W file = w.get(idx + 1);
+            if (file.live || !scriptPathOk(file.v)) return UNCHECKABLE;
+            return null;
+        }
         String name = null;
         boolean resolved = false;
         for (int guard = 0; guard < 12 && idx < n; guard++) {
@@ -552,8 +563,7 @@ final class BabyDangerPrecheck {
         if (idx >= n && !resolved) return null; // only wrappers, nothing runs
         if (!resolved) return UNCHECKABLE;
         List<W> args = w.subList(idx + 1, n);
-        boolean stage = c.sep.equals("|") || c.sep.equals("|&");
-        return checkTool(name, args, stage, st);
+        return checkTool(name, args, stageLine, st);
     }
 
     // ---------------------------------------------------------------------------------------

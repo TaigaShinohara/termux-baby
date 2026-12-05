@@ -316,10 +316,8 @@ public class BabyDangerGateRound4Test {
             "export PATH=$PATH:~/bin");
         // Round 7 (strict policy): asks now (uses shell features the app can't check)
         warn("trap 'echo bye' EXIT");
-        // Round 7 (strict policy): asks now (uses shell features the app can't check)
-        warn(". ~/.profile");
-        // Round 7 (strict policy): asks now (uses shell features the app can't check)
-        warn("source ~/.bashrc");
+        // Round 7 (owner decision): source/. with exactly one plain path is calm again.
+        calm(". ~/.profile", "source ~/.bashrc");
     }
 
     @Test

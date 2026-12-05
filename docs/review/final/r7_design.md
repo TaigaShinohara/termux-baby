@@ -31,7 +31,7 @@ holds a substitution, `${!x}` or `${x@P}`, arithmetic with a name in it.
 | Rule | Asks when |
 |---|---|
 | 1. Command position | any word in command position (after the wrappers env, nohup, timeout, nice, ionice, stdbuf, command, builtin, busybox, sudo, setsid, time and their options) is not a plain literal name or path: `$`, backtick, `{`, `}`, `*`, `?`, `[`, `~` in a non-leading position, quotes that hide a non-plain value. An unknown wrapper option asks. xargs, exec, su, tsu, doas, watch, flock, chroot, proot, script, parallel and others are never looked through. |
-| 2. Compound syntax | case, for, while, until, if, select, then/else/fi/do/done, function, `{ ...; }`, `( ... )`, eval, `.`, source, exec, command -p, coproc, trap, alias, here-documents and here-strings, process substitution. |
+| 2. Compound syntax | case, for, while, until, if, select, then/else/fi/do/done, function, `{ ...; }`, `( ... )`, eval, `.`/source (except one plain path, see below), exec, command -p, coproc, trap, alias, here-documents and here-strings, process substitution. |
 | 3. Pipeline stages | a stage after the first is not one of grep egrep fgrep rg head tail less more sort uniq wc cut tr nl column cat tee jq sed, or it is one of them with a code-taking option: `rg --pre`, `less +!`, `sort --compress-prog` (and any abbreviation), `jq -f/--from-file`, `sed -i/-f/e/w/W` (the sed script is parsed), `tee` into a protected place. awk and xargs ask. |
 | 4. Interpreters | python*, pypy*, node/nodejs, bun, deno, perl, ruby, php, lua*, Rscript, julia, tclsh, guile and every shell (sh bash zsh dash ash ksh mksh fish csh tcsh) read a script from anything but a plain file path: stdin, `-`, no script, an option the table does not know, an option value that is not plain, inline code. The path is resolved (`.`, `..`, duplicate slashes) and must not be under `/dev`, `/proc` or `/sys`; a relative or `~` path that climbs out of its folder is judged by what is left after the climb. Value-taking options are skipped by a per-interpreter table, so `-W ignore` is not a script. Any other name that ends in a dotted version asks. |
 | 5. Packages | npm/pnpm/yarn: only `install`/`i` (plain registry names, a short flag list), `add` (pnpm/yarn), `ci`, `run <script>`, `start`, `test`, `ls`, `init -y`, `--version`, and the yarn/pnpm script shortcuts dev, build, lint, serve, preview, watch. bun: install/i/add, run, start/test/dev/build, a script file. pip/pip3/pipX.Y and `python -m pip`: `install` of plain names (`==version`, `-r file`, `-U`, `--user`, `-q`, `--no-cache-dir`), list, freeze, show, check, help, uninstall, `--version`. Unknown or typo'd subcommands, URL/git/path/tarball specs, `name@github:...`, unknown options ask. Smaller exact tables for deno, uv, uvx, pipx, poetry, gem, cargo and go. npx/bunx/pnpx/uvx ask (except `--version`/`--help`). |
@@ -93,9 +93,10 @@ list. The rest of the R5 list is covered by the existing specific rules, which s
 
 See the PR description; every change is also marked `Round 7 (strict policy)` in the test source.
 
-## Open choice for the owner
+## Owner decision: `source` and `.`
 
-`source file` and `. file` with one plain path (`source ~/.bashrc`, `source venv/bin/activate`) ask now,
-as rule 2 says. They are as simple as `bash file`, which stays calm. If the prompt is too noisy for
-beginners, allowing exactly one plain path (checked with the same path resolution as rule 4) is a small
-change in `BabyDangerPrecheck.checkCmd`.
+`source FILE` and `. FILE` are calm only with exactly one plain path argument, checked with the rule 4
+path resolution (no `$`, backtick, glob or brace; not under `/dev`, `/proc`, `/sys` after resolving `.`,
+`..`, `//`), as the command itself (no wrapper), outside a pipeline and without a redirect. This is
+consistent with `bash file`. Everything else keeps asking: `command .`, `builtin source`, `. /dev/stdin`,
+`source $x`, `. ./*.sh`, `source a b`, `. <(curl x)`.
