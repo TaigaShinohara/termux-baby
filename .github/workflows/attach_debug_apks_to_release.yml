@@ -172,6 +172,11 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: docs/INSTALL_NOTICE.md
+          sparse-checkout-cone-mode: false
+
       - name: Download verified assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -197,6 +202,6 @@ jobs:
             fi
           else
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "$GITHUB_REF_NAME" --generate-notes
+              --title "$GITHUB_REF_NAME" --notes-file docs/INSTALL_NOTICE.md --generate-notes
           fi
           gh release upload --clobber "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${files[@]}"

@@ -4,6 +4,13 @@
 > Please **do NOT** report issues, ask questions, or request support for **Termux Baby** on the upstream Termux repository, Discord, or other official Termux channels.
 
 
+> [!WARNING]
+> **インストール前に必ずお読みください / Read before installing:** [docs/INSTALL_NOTICE.md](docs/INSTALL_NOTICE.md)
+>
+> - 公式 Termux が入っている端末には**上書きインストールできません**。入れるには公式 Termux のアンインストールが必要で、**Termux 内のデータはすべて消えます**。
+> - 公式の Termux プラグイン（Termux:API など）は**一緒に使えません**。
+> - It **cannot be installed over upstream Termux**. Uninstalling upstream Termux first **permanently deletes all Termux data**, and **official Termux plugins will not work** with Termux Baby.
+
 ## Termux Baby releases
 
 Public APKs use a dedicated release signing key. CI debug artifacts use the
