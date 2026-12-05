@@ -162,14 +162,17 @@ public class BabyActionCatalogTest {
         assertEquals("rm", BabyActionCatalog.assessDanger("x=rm; $x -rf ~", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x=/bin/rm; ${x} one.log", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x='rm'; $x one.log", defaults));
-        assertNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
-        assertNull(BabyActionCatalog.assessDanger("x=rm; x=ls; $x", defaults));
+        // Round 7 (strict policy, rule 1): a variable in command position asks.
+        assertNotNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("x=rm; x=ls; $x", defaults));
         assertNull(BabyActionCatalog.assessDanger("echo $PREFIX", defaults));
-        assertNull(BabyActionCatalog.assessDanger(
+        // Round 7 (strict policy, rule 2): case asks.
+        assertNotNull(BabyActionCatalog.assessDanger(
             "case \"$(uname -m)\" in aarch64) ;; esac", defaults));
         assertNotNull(BabyActionCatalog.assessDanger(
             "echo hi 2>.file", java.util.Collections.emptyList()));
-        assertNull(BabyActionCatalog.assessDanger(
+        // Round 7 (strict policy, rule 1): asks even with an empty word list.
+        assertNotNull(BabyActionCatalog.assessDanger(
             "x=rm; $x", java.util.Collections.emptyList()));
     }
 

@@ -210,8 +210,8 @@ public class BabyDangerAssessmentTest {
         assertEquals("rm", BabyActionCatalog.assessDanger("x=rm; $x -rf ~", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x=\\rm; $x -rf ~", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x='r''m'; $x -rf ~", defaults));
-        // A whole-word $x of a harmless value stays calm.
-        assertNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
+        // Round 7 (strict policy, rule 1): a variable in command position asks, even for a harmless value.
+        assertNotNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
     }
 
     // ---- no false alarms for ordinary beginner commands ----

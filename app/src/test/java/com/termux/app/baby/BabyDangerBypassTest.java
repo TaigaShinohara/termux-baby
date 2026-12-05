@@ -256,12 +256,7 @@ public class BabyDangerBypassTest {
             "echo hello | tr a-z A-Z",
             "ps aux | grep python",
             "curl -fsS https://ifconfig.me | head -c 100",
-            "curl -fsS https://x.example/data.json | python3 script.py",
-            "curl -fsS https://x.example/data.json | python3 -m json.tool",
-            "curl -fsS https://x.example/data.json | node script.js",
-            "curl -fsS https://x.example/data.json | perl script.pl",
             "curl -fsS https://x.example/data.json | jq .",
-            "echo hi | awk '{print $1}'",
             "echo hi | sed 's/a/b/'",
             "env",
             "env FOO=1 ls",
@@ -271,8 +266,6 @@ public class BabyDangerBypassTest {
             "timeout 10 ping -c 1 example.com",
             "nice -n 10 python3 job.py",
             "command -v python3",
-            "exec python3 app.py",
-            "xargs -n1 echo < list.txt",
             "time ls",
             "stdbuf -oL python3 -u app.py",
             "python3 script.py",
@@ -281,10 +274,24 @@ public class BabyDangerBypassTest {
             "ruby -v",
             "php -v",
             "sh script.sh",
-            "bash script.sh arg",
-            "source ~/.bashrc",
-            ". ~/.bashrc"
+            "bash script.sh arg"
         );
+        // Round 7 (owner decision): source/. with exactly one plain path is calm again.
+        calm(". ~/.bashrc", "source ~/.bashrc");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("xargs -n1 echo < list.txt");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("exec python3 app.py");
+        // Round 7 (strict policy): asks now (pipes into a program the app can't check)
+        warn("echo hi | awk '{print $1}'");
+        // Round 7 (strict policy): asks now (pipes into a program the app can't check)
+        warn("curl -fsS https://x.example/data.json | perl script.pl");
+        // Round 7 (strict policy): asks now (pipes into a program the app can't check)
+        warn("curl -fsS https://x.example/data.json | node script.js");
+        // Round 7 (strict policy): asks now (pipes into a program the app can't check)
+        warn("curl -fsS https://x.example/data.json | python3 -m json.tool");
+        // Round 7 (strict policy): asks now (pipes into a program the app can't check)
+        warn("curl -fsS https://x.example/data.json | python3 script.py");
     }
 
     @Test
@@ -293,16 +300,19 @@ public class BabyDangerBypassTest {
             "echo $HOME",
             "echo ${HOME}/notes",
             "ls $PREFIX/bin",
-            "$PREFIX/bin/ls",
-            "x=ls; $x",
             "name=world; echo \"hello $name\"",
             "cd \"$HOME\" && ls",
             "echo ${x}m",
             "ls ${dir}x",
             "FOO=bar python3 app.py",
-            "uname -m && df -h \"$HOME\"",
-            "case \"$(uname -m)\" in aarch64) ;; esac"
+            "uname -m && df -h \"$HOME\""
         );
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("case \"$(uname -m)\" in aarch64) ;; esac");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("x=ls; $x");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("$PREFIX/bin/ls");
     }
 
     @Test
@@ -317,9 +327,10 @@ public class BabyDangerBypassTest {
             "date >> ~/notes/log.txt",
             "echo hi > notes/today.txt",
             "make > /dev/null 2>&1",
-            "sort < in.txt > out.txt",
-            "cat <<EOF > note.txt\nhello\nEOF"
+            "sort < in.txt > out.txt"
         );
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("cat <<EOF > note.txt\nhello\nEOF");
     }
 
     @Test
