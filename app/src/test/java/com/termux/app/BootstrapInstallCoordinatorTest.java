@@ -60,4 +60,49 @@ public class BootstrapInstallCoordinatorTest {
         assertEquals(1, starters.get());
         assertEquals(threads, coordinator.finish().size());
     }
+
+    /** D2-L1: "join if running" is one atomic step; when nothing runs it registers nothing. */
+    @Test
+    public void joinIfRunningOnlyRegistersWhileAnInstallRuns() {
+        BootstrapInstallCoordinator<String> coordinator = new BootstrapInstallCoordinator<>();
+        assertFalse("nothing runs: the caller must re-inspect the prefix, not wait", coordinator.joinIfRunning("late"));
+        assertNull(coordinator.latest());
+
+        assertTrue(coordinator.join("first"));
+        assertTrue(coordinator.joinIfRunning("recreated"));
+        assertEquals(2, coordinator.waiters().size());
+
+        coordinator.finish();
+        assertFalse("the run ended: a stale caller is never queued behind it", coordinator.joinIfRunning("stale"));
+        assertTrue(coordinator.waiters().isEmpty());
+    }
+
+    @Test
+    public void startOrJoinNeverLeavesAWaiterOnAFinishedRun() throws Exception {
+        final BootstrapInstallCoordinator<Integer> coordinator = new BootstrapInstallCoordinator<>();
+        final int rounds = 2000;
+        final java.util.concurrent.atomic.AtomicInteger orphaned = new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < rounds; i++) {
+            coordinator.join(0);
+            final java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            final int id = i;
+            Thread joiner = new Thread(() -> {
+                try {
+                    go.await();
+                } catch (InterruptedException e) {
+                    return;
+                }
+                coordinator.joinIfRunning(id);
+            });
+            joiner.start();
+            go.countDown();
+            java.util.List<Integer> handedBack = coordinator.finish();
+            joiner.join();
+            // Either the joiner was handed back by finish(), or it was refused:
+            // it must never remain registered on a run that is over.
+            if (!coordinator.waiters().isEmpty()) orphaned.incrementAndGet();
+            if (handedBack.size() > 2) orphaned.incrementAndGet();
+        }
+        assertEquals(0, orphaned.get());
+    }
 }

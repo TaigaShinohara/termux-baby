@@ -43,6 +43,12 @@ public class BabyOnboardingActivity extends AppCompatActivity
     /** Recommended request code when launching from TermuxActivity via startActivityForResult. */
     public static final int REQUEST_CODE_ONBOARDING = 4101;
 
+    /**
+     * Boolean extra in the result intent: true when the user deliberately
+     * backed out of onboarding (as opposed to completing it or the system
+     * tearing the screen down), so the caller does not show it again at once.
+     */
+    public static final String EXTRA_ONBOARDING_USER_EXITED = "com.termux.app.baby.onboarding.extra.USER_EXITED";
     /** Optional boolean extra: when true, explicitly starts TermuxActivity upon completion. */
     public static final String EXTRA_LAUNCH_TERMUX_ON_FINISH = "com.termux.baby.LAUNCH_TERMUX_ON_FINISH";
 
@@ -336,6 +342,7 @@ public class BabyOnboardingActivity extends AppCompatActivity
         if (mCurrentPage > 0) {
             mPager.setCurrentItem(mCurrentPage - 1, BabyPreferences.areAnimationsEnabled(this));
         } else {
+            setResult(RESULT_CANCELED, new Intent().putExtra(EXTRA_ONBOARDING_USER_EXITED, true));
             super.onBackPressed();
         }
     }

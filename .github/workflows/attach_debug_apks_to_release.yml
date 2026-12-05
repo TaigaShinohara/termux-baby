@@ -1,33 +1,92 @@
-name: Attach Signed APKs To Release
+name: Build, verify and draft signed release
+
+# Release flow (verify BEFORE anything becomes public):
+#   1. Push a tag vMAJOR.MINOR.PATCH (for example v0.118.1).
+#   2. `verify` runs unit tests + lint and derives the versionCode from the tag.
+#   3. `build` builds, signs and checks the release APKs for every package variant.
+#   4. `publish` attaches the verified APKs to a DRAFT release for that tag
+#      (creating the draft if needed). Nothing is published automatically:
+#      review the draft and press "Publish release" yourself.
+# A red `verify` or `build` therefore never leaves a published release without APKs.
+#
+# versionCode = MAJOR*1000000 + MINOR*1000 + PATCH (MAJOR <= 2000, MINOR and
+# PATCH <= 999). It depends only on the tag, never on a run counter, so renaming
+# or re-creating this workflow cannot make it go backwards, and a hotfix tag
+# cannot outrank a later regular tag. `verify` fails when any other existing
+# v* tag maps to an equal or higher code (versionCode must strictly increase).
+# 118 + run number (the old scheme) is far below 118000, so existing installs
+# upgrade cleanly.
 
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
 
 jobs:
   # Never sign and publish code that does not pass its own tests and lint.
   verify:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 60
+    outputs:
+      version_code: ${{ steps.version.outputs.version_code }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Derive and check the versionCode
+        id: version
+        shell: bash
+        run: |
+          code_of() {
+            local tag="$1"
+            if [[ ! "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then return 1; fi
+            local major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
+            if (( major > 2000 || minor > 999 || patch > 999 )); then return 1; fi
+            echo $(( major * 1000000 + minor * 1000 + patch ))
+          }
+          this_tag="$GITHUB_REF_NAME"
+          this_code="$(code_of "$this_tag")" || { echo "::error::Tag '$this_tag' must be vMAJOR.MINOR.PATCH (MAJOR<=2000, MINOR and PATCH<=999)."; exit 1; }
+          while read -r other; do
+            [ "$other" = "$this_tag" ] && continue
+            other_code="$(code_of "$other")" || continue
+            if (( other_code >= this_code )); then
+              echo "::error::Tag $other has versionCode $other_code >= $this_code of $this_tag; versionCode must strictly increase."
+              exit 1
+            fi
+          done < <(git tag -l 'v*')
+          echo "versionCode for $this_tag is $this_code"
+          echo "version_code=$this_code" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Run unit tests and lint
-        run: ./gradlew --no-daemon test :app:lintDebug
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
 
-  attach-apks:
+      - name: Cache Robolectric runtime jars (~/.m2)
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-m2-${{ hashFiles('app/build.gradle', 'app/src/test/**/*.java', 'app/src/test/**/*.kt') }}
+          restore-keys: |
+            robolectric-m2-
+
+      - name: Run unit tests and lint
+        run: .github/scripts/gradle-retry.sh --no-daemon test :app:lintDebug
+
+  build:
     needs: verify
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -43,11 +102,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
       - name: Build and verify signed release APKs
         shell: bash
         env:
           TERMUX_PACKAGE_VARIANT: ${{ matrix.package_variant }}
           TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS: '1'
+          TERMUX_APP_VERSION_CODE: ${{ needs.verify.outputs.version_code }}
           KEYSTORE_BASE64: ${{ secrets.TERMUX_RELEASE_KEYSTORE_BASE64 }}
           TERMUX_RELEASE_STORE_PASSWORD: ${{ secrets.TERMUX_RELEASE_STORE_PASSWORD }}
           TERMUX_RELEASE_KEY_ALIAS: ${{ secrets.TERMUX_RELEASE_KEY_ALIAS }}
@@ -57,6 +121,7 @@ jobs:
           : "${TERMUX_RELEASE_STORE_PASSWORD:?Missing release store password}"
           : "${TERMUX_RELEASE_KEY_ALIAS:?Missing release key alias}"
           : "${TERMUX_RELEASE_KEY_PASSWORD:?Missing release key password}"
+          : "${TERMUX_APP_VERSION_CODE:?Missing versionCode from verify}"
 
           umask 077
           export TERMUX_RELEASE_KEYSTORE
@@ -67,11 +132,10 @@ jobs:
 
           export TERMUX_APP_VERSION_NAME="${GITHUB_REF_NAME#v}"
           export TERMUX_APK_VERSION_TAG="${GITHUB_REF_NAME}-${TERMUX_PACKAGE_VARIANT}-github-release"
-          # Strictly increasing per workflow run (the default 118 is only for local builds).
-          export TERMUX_APP_VERSION_CODE="$((118 + GITHUB_RUN_NUMBER))"
-          ./gradlew --no-daemon assembleRelease
+          .github/scripts/gradle-retry.sh --no-daemon assembleRelease
 
-          cd app/build/outputs/apk/release
+          apk_dir="$PWD/app/build/outputs/apk/release"
+          cd "$apk_dir"
           mapfile -t apks < <(jq -r '.elements[].outputFile' output-metadata.json)
           test "${#apks[@]}" -eq 5
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
@@ -88,13 +152,42 @@ jobs:
           done
           sha256sum -- "${apks[@]}" > "termux-baby_${TERMUX_APK_VERSION_TAG}_sha256sums"
 
-      - name: Attach verified assets
+          dist="$GITHUB_WORKSPACE/dist/${TERMUX_PACKAGE_VARIANT}"
+          mkdir -p "$dist"
+          cp -- "${apks[@]}" "termux-baby_${TERMUX_APK_VERSION_TAG}_sha256sums" "$dist/"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ matrix.package_variant }}
+          path: dist/${{ matrix.package_variant }}/*
+          if-no-files-found: error
+
+  # Last step, and only reached when every check above is green. Attaches the
+  # verified files to a DRAFT release; publishing it stays a human decision.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'release-*' --dir dist
+
+      - name: Attach to a draft release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TERMUX_PACKAGE_VARIANT: ${{ matrix.package_variant }}
         run: |
-          cd app/build/outputs/apk/release
-          mapfile -t apks < <(jq -r '.elements[].outputFile' output-metadata.json)
-          gh release upload --clobber "$GITHUB_REF_NAME" "${apks[@]}" \
-            "termux-baby_${GITHUB_REF_NAME}-${TERMUX_PACKAGE_VARIANT}-github-release_sha256sums"
+          mapfile -t files < <(find dist -type f | sort)
+          test "${#files[@]}" -gt 0
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+          gh release upload --clobber "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${files[@]}"
