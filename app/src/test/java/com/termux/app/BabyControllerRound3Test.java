@@ -3,7 +3,6 @@ package com.termux.app;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -27,7 +26,6 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
-import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -79,8 +77,9 @@ public class BabyControllerRound3Test {
     public void customPackageCommand_getsInstallTimeoutAndFormat() {
         controller.showBabyHome();
         controller.runCustomCommand(new BabyCustomCommand("custom_1", "Update everything", "pkg upgrade -y"));
-        AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
-        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        androidx.appcompat.app.AlertDialog confirm =
+            (androidx.appcompat.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        confirm.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick();
         ShadowLooper.idleMainLooper();
 
         BabyRunSession session = controller.getRunSessionRegistry().getSessions().get(0);
@@ -92,8 +91,9 @@ public class BabyControllerRound3Test {
     public void customPlainCommand_keepsTheShortTimeout() {
         controller.showBabyHome();
         controller.runCustomCommand(new BabyCustomCommand("custom_2", "Where am I", "pwd"));
-        AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
-        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        androidx.appcompat.app.AlertDialog confirm =
+            (androidx.appcompat.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        confirm.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick();
         ShadowLooper.idleMainLooper();
 
         BabyRunSession session = controller.getRunSessionRegistry().getSessions().get(0);

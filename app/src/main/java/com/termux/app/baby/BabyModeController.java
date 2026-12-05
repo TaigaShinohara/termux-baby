@@ -1580,10 +1580,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         headerRow.setVisibility(environmentReady ? View.GONE : View.VISIBLE);
         if (statusBadge != null) {
             boolean tappable = !environmentReady && needsRepair;
-            statusBadge.setClickable(tappable);
+            // setOnClickListener() makes the view clickable: set it first.
             statusBadge.setOnClickListener(tappable ? v -> {
                 if (isEasyInteractive()) hostCallbacks.onRepairRequested();
             } : null);
+            statusBadge.setClickable(tappable);
             statusBadge.setContentDescription(tappable
                 ? activity.getString(R.string.baby_r3_status_needs_repair) : null);
         }
