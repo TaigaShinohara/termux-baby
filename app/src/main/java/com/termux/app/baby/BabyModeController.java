@@ -3,6 +3,8 @@ package com.termux.app.baby;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -106,6 +108,43 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
 
     @Nullable
     private Dialog activeSheet;
+
+    /** Which sheet {@link #activeSheet} is, so it can be re-opened after recreation. */
+    private static final int SHEET_NONE = 0;
+    private static final int SHEET_HELPER = 1;
+    private static final int SHEET_INSTALLER = 2;
+    private static final int SHEET_NOTE = 3;
+    private static final int SHEET_RUNNER = 4;
+    private int activeSheetKind = SHEET_NONE;
+    /** Run session shown by the runner sheet (valid while the kind is SHEET_RUNNER). */
+    private long activeRunSessionId = -1L;
+
+    private static final String STATE_SHEET_KIND = "baby_sheet_kind";
+    private static final String STATE_SHEET_RUN_ID = "baby_sheet_run_id";
+    private static final String STATE_CUSTOM_OPEN = "baby_custom_open";
+    private static final String STATE_CUSTOM_LABEL = "baby_custom_label";
+    private static final String STATE_CUSTOM_COMMAND = "baby_custom_command";
+    private static final String STATE_INPUT_ACTION = "baby_input_action";
+    private static final String STATE_INPUT_TEXT = "baby_input_text";
+
+    /** Live input fields of dialogs whose drafts survive activity recreation. */
+    @Nullable
+    private EditText customLabelField;
+    @Nullable
+    private EditText customCommandField;
+    @Nullable
+    private EditText actionInputField;
+    @Nullable
+    private String actionInputActionId;
+
+    /** Tap debounce for grid cards (a double-tap must not run a command twice). */
+    private static final long CARD_TAP_DEBOUNCE_MS = 700L;
+    private long lastCardTapUptime;
+    @Nullable
+    private String lastCardTapId;
+    /** Confirm dialogs currently up, by command: at most one per command. */
+    private final java.util.Set<String> pendingConfirmKeys = new java.util.HashSet<>();
+
     private boolean hasAnimatedEntrance = false;
     private boolean environmentReady;
 
@@ -212,6 +251,9 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * Hides the Baby Mode Home view (when switching to Pro Terminal mode).
      */
     public void hideBabyHome() {
+        // Anything still open belongs to Easy Home: a confirm dialog left up
+        // would start a run behind the terminal the user just switched to.
+        dismissActiveDialogs();
         dismissActiveSheet();
         babyHomeRoot.setVisibility(View.GONE);
     }
@@ -226,6 +268,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * utility.
      */
     public void openCommandHelper() {
+        if (!canShowUi()) return;
         dismissActiveSheet();
         BabyCommandHelperSheet sheet = new BabyCommandHelperSheet(
             activity,
@@ -268,7 +311,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 }
             }
         );
-        activeSheet = sheet;
+        setActiveSheet(sheet, SHEET_HELPER);
         sheet.show();
     }
 
@@ -276,6 +319,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * Opens the guided 1-tap Tool Installer sheet.
      */
     public void openToolInstaller() {
+        if (!canShowUi()) return;
         dismissActiveSheet();
         BabyToolInstallerSheet sheet = new BabyToolInstallerSheet(
             activity,
@@ -337,7 +381,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 }
             }
         );
-        activeSheet = sheet;
+        setActiveSheet(sheet, SHEET_INSTALLER);
         sheet.show();
     }
 
@@ -345,9 +389,10 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * Opens the Quick Note sheet.
      */
     public void openQuickNote() {
+        if (!canShowUi()) return;
         dismissActiveSheet();
         BabyQuickNoteSheet sheet = new BabyQuickNoteSheet(activity, this::refreshState);
-        activeSheet = sheet;
+        setActiveSheet(sheet, SHEET_NOTE);
         sheet.show();
     }
 
@@ -403,14 +448,19 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         if (danger != null) {
             showDangerConfirmDialog(danger, command, onConfirmed);
         } else if (custom) {
+            // One confirm per command: a double-tap on a custom card must not
+            // stack two dialogs that would run a side-effecting command twice.
+            final String key = "custom:" + command;
+            if (!pendingConfirmKeys.add(key)) return;
             AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setMessage(activity.getString(R.string.baby_custom_confirm_run, command))
                 .setNegativeButton(R.string.baby_helper_input_cancel, null)
                 .setPositiveButton(R.string.baby_helper_run, (d, which) -> onConfirmed.run())
                 .create();
-            trackDialog(dialog);
-            dialog.show();
+            if (!showTracked(dialog, () -> pendingConfirmKeys.remove(key))) {
+                pendingConfirmKeys.remove(key);
+            }
         } else {
             onConfirmed.run();
         }
@@ -425,10 +475,30 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         dismissActiveSheet();
     }
 
-    /** Registers a dialog for teardown in destroy(); unregisters on dismiss. */
-    private void trackDialog(@NonNull AlertDialog dialog) {
+    /** False once the host activity is going away: no window may be added then. */
+    private boolean canShowUi() {
+        return !activity.isFinishing() && !activity.isDestroyed();
+    }
+
+    /**
+     * Shows a dialog and registers it for teardown in destroy(). Returns
+     * false (and shows nothing) when the activity is already finishing, so a
+     * late callback can never throw BadTokenException.
+     */
+    private boolean showTracked(@NonNull AlertDialog dialog, @Nullable Runnable onDismiss) {
+        if (!canShowUi()) return false;
         activeDialogs.add(dialog);
-        dialog.setOnDismissListener(d -> activeDialogs.remove(dialog));
+        dialog.setOnDismissListener(d -> {
+            activeDialogs.remove(dialog);
+            if (onDismiss != null) onDismiss.run();
+        });
+        try {
+            dialog.show();
+        } catch (RuntimeException e) {
+            activeDialogs.remove(dialog);
+            return false;
+        }
+        return true;
     }
 
     private void dismissActiveDialogs() {
@@ -436,6 +506,89 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             if (dialog.isShowing()) dialog.dismiss();
         }
         activeDialogs.clear();
+        pendingConfirmKeys.clear();
+        customLabelField = null;
+        customCommandField = null;
+        actionInputField = null;
+        actionInputActionId = null;
+    }
+
+    private void setActiveSheet(@NonNull Dialog sheet, int kind) {
+        activeSheet = sheet;
+        activeSheetKind = kind;
+        if (kind != SHEET_RUNNER) activeRunSessionId = -1L;
+    }
+
+    /**
+     * Writes what must survive an activity recreation (language change, font
+     * scale, dark mode, process restore): which sheet is open and any text
+     * the user was typing into the add-command / action-input dialogs.
+     */
+    public void saveState(@NonNull Bundle out) {
+        boolean sheetShowing = activeSheet != null && activeSheet.isShowing();
+        out.putInt(STATE_SHEET_KIND, sheetShowing ? activeSheetKind : SHEET_NONE);
+        out.putLong(STATE_SHEET_RUN_ID, activeRunSessionId);
+        if (customLabelField != null && customCommandField != null) {
+            out.putBoolean(STATE_CUSTOM_OPEN, true);
+            out.putString(STATE_CUSTOM_LABEL, customLabelField.getText().toString());
+            out.putString(STATE_CUSTOM_COMMAND, customCommandField.getText().toString());
+        }
+        if (actionInputField != null && actionInputActionId != null) {
+            out.putString(STATE_INPUT_ACTION, actionInputActionId);
+            out.putString(STATE_INPUT_TEXT, actionInputField.getText().toString());
+        }
+    }
+
+    /**
+     * Re-opens what {@link #saveState} recorded. Runs after the first layout
+     * pass so windows attach to a live activity; does nothing unless Easy
+     * Home is the visible mode (sheets never belong to the terminal).
+     */
+    public void restoreState(@Nullable Bundle saved) {
+        if (saved == null) return;
+        final int kind = saved.getInt(STATE_SHEET_KIND, SHEET_NONE);
+        final long runId = saved.getLong(STATE_SHEET_RUN_ID, -1L);
+        final boolean customOpen = saved.getBoolean(STATE_CUSTOM_OPEN, false);
+        final String customLabel = saved.getString(STATE_CUSTOM_LABEL, "");
+        final String customCommand = saved.getString(STATE_CUSTOM_COMMAND, "");
+        final String inputAction = saved.getString(STATE_INPUT_ACTION);
+        final String inputText = saved.getString(STATE_INPUT_TEXT, "");
+        babyHomeRoot.post(() -> {
+            if (!canShowUi() || !isBabyHomeVisible()) return;
+            if (customOpen) {
+                showAddCustomDialog(customLabel, customCommand);
+            } else if (inputAction != null) {
+                BabyAction action = BabyActionCatalog.findById(inputAction);
+                if (action != null) showInputDialog(action, inputText);
+            } else if (kind == SHEET_HELPER) {
+                openCommandHelper();
+            } else if (kind == SHEET_INSTALLER) {
+                openToolInstaller();
+            } else if (kind == SHEET_NOTE) {
+                openQuickNote();
+            } else if (kind == SHEET_RUNNER && runId >= 0) {
+                BabyRunSession session = findRunSession(runId);
+                if (session != null) openRunSession(session);
+            }
+        });
+    }
+
+    @Nullable
+    private BabyRunSession findRunSession(long id) {
+        for (BabyRunSession session : runSessionRegistry.getSessions()) {
+            if (session.id == id) return session;
+        }
+        return null;
+    }
+
+    /** The still-running session started from this card/command id, if any. */
+    @Nullable
+    private BabyRunSession findRunningSessionForSource(@Nullable String sourceId) {
+        if (sourceId == null) return null;
+        for (BabyRunSession session : runSessionRegistry.getSessions()) {
+            if (session.isRunning() && sourceId.equals(session.sourceId)) return session;
+        }
+        return null;
     }
 
     private void handleTryPython(@NonNull BabyAction action) {
@@ -455,9 +608,10 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void showPythonMissing(@NonNull BabyAction action) {
+        if (!canShowUi()) return;
         dismissActiveSheet();
         BabyCommandRunnerSheet sheet = createRunnerSheet();
-        activeSheet = sheet;
+        setActiveSheet(sheet, SHEET_NONE);
         sheet.showInstallPrompt(
             activity.getString(action.titleResId),
             action.iconResId,
@@ -473,7 +627,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * — no fake shortened previews.
      */
     private void showInputDialog(@NonNull BabyAction action) {
-        if (action.commandTemplate == null) return;
+        showInputDialog(action, "");
+    }
+
+    private void showInputDialog(@NonNull BabyAction action, @NonNull String draft) {
+        if (action.commandTemplate == null || !canShowUi()) return;
         Context ctx = activity;
         int pad = Math.round(20 * ctx.getResources().getDisplayMetrics().density);
         int topPad = Math.round(12 * ctx.getResources().getDisplayMetrics().density);
@@ -490,6 +648,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         input.setBackgroundResource(R.drawable.baby_input_bg);
         int innerPad = Math.round(12 * ctx.getResources().getDisplayMetrics().density);
         input.setPadding(innerPad, innerPad, innerPad, innerPad);
+        if (!draft.isEmpty()) input.setText(draft);
         container.addView(input);
 
         TextView previewView = new TextView(ctx);
@@ -528,14 +687,17 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             .setPositiveButton(R.string.baby_helper_run, null)
             .create();
 
+        final boolean[] submitted = {false};
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             .setOnClickListener(v -> {
+                if (submitted[0]) return; // double-tap on Run
                 String value = input.getText() != null ? input.getText().toString().trim() : "";
                 if (value.isEmpty()) {
                     input.setError(ctx.getString(action.inputHintResId != 0
                         ? action.inputHintResId : R.string.baby_note_empty_error));
                     return;
                 }
+                submitted[0] = true;
                 String resolved = BabyActionCatalog.buildSafeCommand(action.commandTemplate, value);
                 dialog.dismiss();
                 runCommandInSheet(
@@ -549,8 +711,14 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 );
             }));
 
-        trackDialog(dialog);
-        dialog.show();
+        actionInputField = input;
+        actionInputActionId = action.id;
+        showTracked(dialog, () -> {
+            if (actionInputField == input) {
+                actionInputField = null;
+                actionInputActionId = null;
+            }
+        });
     }
 
     private void runCommandInSheet(
@@ -603,9 +771,10 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         @Nullable String displayName,
         @Nullable String sourceId
     ) {
+        if (!canShowUi()) return;
         dismissActiveSheet();
         BabyCommandRunnerSheet sheet = createRunnerSheet();
-        activeSheet = sheet;
+        setActiveSheet(sheet, SHEET_RUNNER);
         sheet.startExecution(title, iconResId, command, outputFormat, timeoutSeconds,
             displayName, sourceId);
     }
@@ -628,6 +797,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         @NonNull String command,
         @NonNull Runnable onConfirmed
     ) {
+        final String key = "danger:" + command;
+        if (!pendingConfirmKeys.add(key)) return; // already asking about this command
         AlertDialog dialog = new AlertDialog.Builder(activity)
             .setTitle(R.string.baby_danger_title)
             .setMessage(activity.getString(
@@ -635,8 +806,9 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             .setNegativeButton(R.string.baby_helper_input_cancel, null)
             .setPositiveButton(R.string.baby_danger_run, (d, which) -> onConfirmed.run())
             .create();
-        trackDialog(dialog);
-        dialog.show();
+        if (!showTracked(dialog, () -> pendingConfirmKeys.remove(key))) {
+            pendingConfirmKeys.remove(key);
+        }
     }
 
     @NonNull
@@ -663,9 +835,18 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         @Nullable String displayName,
         @Nullable String sourceId
     ) {
+        // Never run the same card/command twice at once: a second request for
+        // a source that is still running just shows the existing run. This is
+        // the single choke point for every start path (cards, re-run, sheet).
+        BabyRunSession alreadyRunning = findRunningSessionForSource(sourceId);
+        if (alreadyRunning != null && command.equals(alreadyRunning.command)) {
+            activeRunSessionId = alreadyRunning.id;
+            return alreadyRunning;
+        }
         BabyRunSession session = runSessionRegistry.create(
             title, iconResId, command, outputFormat, timeoutSeconds, displayName, sourceId
         );
+        activeRunSessionId = session.id;
         BabyAction source = sourceId != null ? BabyActionCatalog.findById(sourceId) : null;
         if (source != null) {
             session.displayCommand =
@@ -689,9 +870,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             session.markFinishedSeen();
             runSessionRegistry.pruneSeenFinished();
         }
+        if (!canShowUi()) return;
         dismissActiveSheet();
         BabyCommandRunnerSheet sheet = createRunnerSheet();
-        activeSheet = sheet;
+        setActiveSheet(sheet, SHEET_RUNNER);
+        activeRunSessionId = session.id;
         sheet.bindSession(session);
     }
 
@@ -734,15 +917,21 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     @NonNull
     private List<GridItem> resolvePinnedItems() {
         List<GridItem> items = new ArrayList<>();
+        // The custom commands are parsed from JSON ONCE per grid build, not
+        // once per pinned custom id.
+        List<BabyCustomCommand> customs = null;
         for (String id : BabyPreferences.getPinnedIds(activity)) {
             BabyAction action = BabyActionCatalog.findById(id);
             if (action != null) {
                 items.add(new GridItem(action));
                 continue;
             }
-            BabyCustomCommand custom = BabyPreferences.findCustomCommand(activity, id);
-            if (custom != null) {
-                items.add(new GridItem(custom));
+            if (customs == null) customs = BabyPreferences.getCustomCommands(activity);
+            for (BabyCustomCommand custom : customs) {
+                if (custom.id.equals(id)) {
+                    items.add(new GridItem(custom));
+                    break;
+                }
             }
         }
         return items;
@@ -898,7 +1087,9 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             rerunButton.setVisibility(directRunnable ? View.VISIBLE : View.GONE);
             // Re-run is the shortcut gesture: no sheet, the result comes
             // back to this card (and the session bar while it runs).
-            rerunButton.setOnClickListener(v -> runGridItemDirect(item));
+            rerunButton.setOnClickListener(v -> {
+                if (acceptCardTap(item.id)) runGridItemDirect(item);
+            });
         } else {
             lastRow.setVisibility(View.GONE);
         }
@@ -906,6 +1097,14 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         card.setContentDescription(title + (command != null ? ". " + command : "")
             + (subtitle.isEmpty() ? "" : ". " + subtitle));
         card.setOnClickListener(v -> {
+            if (!acceptCardTap(item.id)) return;
+            // A run of this card is already going: show it instead of
+            // starting a second one.
+            BabyRunSession running = findRunningSessionForSource(item.id);
+            if (running != null) {
+                openRunSession(running);
+                return;
+            }
             animateCardPressIfEnabled(card);
             // A mastered card IS the shortcut: tapping runs it in place.
             // Before mastery, the tap opens the runner sheet, where the
@@ -930,6 +1129,17 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         }
     }
 
+    /** Debounces taps on one card: false for a repeat within {@link #CARD_TAP_DEBOUNCE_MS}. */
+    private boolean acceptCardTap(@NonNull String itemId) {
+        long now = SystemClock.uptimeMillis();
+        if (itemId.equals(lastCardTapId) && now - lastCardTapUptime < CARD_TAP_DEBOUNCE_MS) {
+            return false;
+        }
+        lastCardTapId = itemId;
+        lastCardTapUptime = now;
+        return true;
+    }
+
     private boolean isSourceRunning(@NonNull String sourceId) {
         for (BabyRunSession session : runSessionRegistry.getSessions()) {
             if (session.isRunning() && sourceId.equals(session.sourceId)) {
@@ -945,6 +1155,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * card. Used by the re-run button and by taps on mastered cards.
      */
     private void runGridItemDirect(@NonNull GridItem item) {
+        BabyRunSession running = findRunningSessionForSource(item.id);
+        if (running != null) {
+            openRunSession(running);
+            return;
+        }
         // The shortcut path skips the runner sheet, so the danger gate
         // lives here: a dangerous command asks first, even on this path.
         if (item.custom != null) {
@@ -1057,8 +1272,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                     .setMessage(message.toString())
                     .setPositiveButton(R.string.baby_runner_close, null)
                     .create();
-                trackDialog(explainDialog);
-                explainDialog.show();
+                showTracked(explainDialog, null);
             });
         }
         if (index > 0) {
@@ -1081,12 +1295,9 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         if (item.custom != null) {
             labels.add(activity.getString(R.string.baby_card_menu_delete));
             actions.add(() -> {
-                List<BabyCustomCommand> customs = BabyPreferences.getCustomCommands(activity);
-                customs.removeIf(c -> c.id.equals(item.custom.id));
-                BabyPreferences.setCustomCommands(activity, customs);
-                List<String> ids = BabyPreferences.getPinnedIds(activity);
-                ids.remove(item.id);
-                BabyPreferences.setPinnedIds(activity, ids);
+                // One write: the command, its pin and its run count / last
+                // result keys all go together.
+                BabyPreferences.removeCustomCommand(activity, item.custom.id);
                 buildGrid();
             });
         }
@@ -1099,8 +1310,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             .setItems(labels.toArray(new CharSequence[0]),
                 (dialog, which) -> actions.get(which).run())
             .create();
-        trackDialog(menuDialog);
-        menuDialog.show();
+        showTracked(menuDialog, null);
     }
 
     private void movePinned(@NonNull String id, int delta) {
@@ -1115,6 +1325,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void showAddCustomDialog() {
+        showAddCustomDialog("", "");
+    }
+
+    private void showAddCustomDialog(@NonNull String labelDraft, @NonNull String commandDraft) {
+        if (!canShowUi()) return;
         Context ctx = activity;
         int pad = Math.round(20 * ctx.getResources().getDisplayMetrics().density);
         int topPad = Math.round(12 * ctx.getResources().getDisplayMetrics().density);
@@ -1129,6 +1344,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         labelInput.setBackgroundResource(R.drawable.baby_input_bg);
         int innerPad = Math.round(12 * ctx.getResources().getDisplayMetrics().density);
         labelInput.setPadding(innerPad, innerPad, innerPad, innerPad);
+        if (!labelDraft.isEmpty()) labelInput.setText(labelDraft);
         container.addView(labelInput);
 
         EditText commandInput = new EditText(ctx);
@@ -1140,6 +1356,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         commandParams.topMargin = topPad;
         commandInput.setLayoutParams(commandParams);
+        if (!commandDraft.isEmpty()) commandInput.setText(commandDraft);
         container.addView(commandInput);
 
         AlertDialog dialog = new AlertDialog.Builder(ctx)
@@ -1149,8 +1366,10 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             .setPositiveButton(R.string.baby_custom_add, null)
             .create();
 
+        final boolean[] added = {false};
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             .setOnClickListener(v -> {
+                if (added[0]) return; // double-tap on Add
                 String label = labelInput.getText() != null
                     ? labelInput.getText().toString().trim() : "";
                 String command = commandInput.getText() != null
@@ -1162,8 +1381,13 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 // Dangerous commands may be registered: they are not
                 // blocked here, they ask for confirmation at run time
                 // (the danger gate), which is the moment that matters.
-                String id = "custom_" + System.currentTimeMillis();
+                added[0] = true;
                 List<BabyCustomCommand> customs = BabyPreferences.getCustomCommands(activity);
+                String id = "custom_" + System.currentTimeMillis();
+                // Same-millisecond ids would merge two commands' state.
+                for (int n = 1; containsCustomId(customs, id); n++) {
+                    id = "custom_" + System.currentTimeMillis() + "_" + n;
+                }
                 customs.add(new BabyCustomCommand(id, label, command));
                 BabyPreferences.setCustomCommands(activity, customs);
                 List<String> ids = BabyPreferences.getPinnedIds(activity);
@@ -1173,8 +1397,23 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 buildGrid();
             }));
 
-        trackDialog(dialog);
-        dialog.show();
+        customLabelField = labelInput;
+        customCommandField = commandInput;
+        showTracked(dialog, () -> {
+            if (customLabelField == labelInput) {
+                customLabelField = null;
+                customCommandField = null;
+            }
+        });
+    }
+
+    private static boolean containsCustomId(
+        @NonNull List<BabyCustomCommand> customs, @NonNull String id
+    ) {
+        for (BabyCustomCommand c : customs) {
+            if (c.id.equals(id)) return true;
+        }
+        return false;
     }
 
     private void updateStatusBadge() {
@@ -1242,5 +1481,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             activeSheet.dismiss();
         }
         activeSheet = null;
+        activeSheetKind = SHEET_NONE;
+        activeRunSessionId = -1L;
     }
 }
