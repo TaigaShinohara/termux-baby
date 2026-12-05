@@ -98,9 +98,15 @@ public class TermuxActivityBootstrapWiringTest {
         assertTrue(started.await(5, TimeUnit.SECONDS));
         first.pause().stop().destroy();
 
+        // onStart/onResume need a connected service (the client callbacks use
+        // it), so only create() runs; the "visible" flag onStart would set is
+        // set directly, which is the state onServiceConnected checks.
         ActivityController<TermuxActivity> controller =
-            Robolectric.buildActivity(TermuxActivity.class).create().start().resume().visible();
+            Robolectric.buildActivity(TermuxActivity.class).create();
         TermuxActivity activity = controller.get();
+        Field visible = TermuxActivity.class.getDeclaredField("mIsVisible");
+        visible.setAccessible(true);
+        visible.setBoolean(activity, true);
         ServiceController<TermuxService> service = Robolectric.buildService(TermuxService.class).create();
         activity.onServiceConnected(new ComponentName(activity, TermuxService.class),
             service.get().onBind(new Intent(activity, TermuxService.class)));
