@@ -1021,10 +1021,45 @@ public final class BabyActionCatalog {
     private static final java.util.regex.Pattern RISKY_INTERPRETER_CODE =
         java.util.regex.Pattern.compile(
             "rmtree|unlink|\\.remove|rmdir|\\.system|popen|subprocess|__import__|exec\\(|eval\\("
-                + "|child_process|execsync|spawn|`|fs\\.|file\\.delete|os\\.execute");
+                + "|child_process|execsync|spawn|`|fs\\.|file\\.delete|os\\.execute"
+                // Round 3: a bare system(...) (perl/ruby/php/lua), node's rmSync family,
+                // shutil, php's exec family, ruby's FileUtils, perl/ruby exec "...".
+                // The check runs on text whose parentheses are already blanked, so a
+                // call is matched by its name followed by optional space.
+                + "|\\bsystem\\b|rmsync|rmdirsync|unlinksync|\\bshutil\\b|shell_exec|passthru"
+                + "|proc_open|pcntl_exec|\\bexec\\b|\\beval\\b|fileutils|rm_rf|rm_r\\b");
     private static final java.util.Set<String> DOWNLOADERS = new java.util.HashSet<>(
         Arrays.asList("curl", "wget", "aria2c", "scp", "rsync", "ftp", "tftp", "nc", "ncat",
             "socat"));
+    /** Placeholder marker: an operator character that sits inside quotes (see maskQuoted). */
+    private static final char MASK = (char) 1;
+    /** awk programs that run commands: system(), getline from a command, print to a pipe. */
+    private static final java.util.regex.Pattern AWK_RUNS_COMMANDS =
+        java.util.regex.Pattern.compile(
+            "\\bsystem\\b|\\bgetline\\b|\\b(?:print|printf)\\b[^;}|]*(?<!\\|)\\|(?!\\|)");
+    private static final java.util.Set<String> AWKS = new java.util.HashSet<>(
+        Arrays.asList("awk", "gawk", "mawk", "nawk", "busybox-awk"));
+    private static final java.util.Set<String> SEDS = new java.util.HashSet<>(
+        Arrays.asList("sed", "gsed"));
+    /** GNU sed: {@code s/x/y/e} runs the result as a command. */
+    private static final java.util.regex.Pattern SED_S_COMMAND =
+        java.util.regex.Pattern.compile(
+            "(?:^|[\\s;{}!])s(.)(?:(?!\\1).)*\\1(?:(?!\\1).)*\\1([a-z0-9]*)");
+    private static final java.util.regex.Pattern SED_Y_COMMAND =
+        java.util.regex.Pattern.compile(
+            "(?:^|[\\s;{}!])y(.)(?:(?!\\1).)*\\1(?:(?!\\1).)*\\1");
+    private static final java.util.regex.Pattern SED_ADDRESS =
+        java.util.regex.Pattern.compile("/[^/]*/[im]?");
+    /** GNU sed: the {@code e} command (alone, or after an address) runs a command. */
+    private static final java.util.regex.Pattern SED_E_COMMAND =
+        java.util.regex.Pattern.compile("(?:^|[\\s;{}!,$0-9])e(?:\\s|$)");
+    /** Variables that are fine to use as a command word (they hold a user-chosen program). */
+    private static final java.util.Set<String> CALM_COMMAND_VARIABLES = new java.util.HashSet<>(
+        Arrays.asList("editor", "visual", "pager", "browser"));
+    private static final int MAX_PAYLOAD_DEPTH = 3;
+    private static final java.util.Set<String> RUNS_TEXT = new java.util.HashSet<>(
+        Arrays.asList("trap", "watch", "find", "ssh", "parallel", "script", "flock", "at",
+            "batch", "screen", "tmux", "nohup"));
     private static final int MAX_ASSESSED_LENGTH = 20000;
     private static final java.util.Set<String> PROOT_DESTRUCTIVE = new java.util.HashSet<>(
         Arrays.asList("remove", "reset", "clear-cache", "rm", "uninstall", "delete"));
@@ -1157,6 +1192,138 @@ public final class BabyActionCatalog {
     static String flattenSubstitutions(@NonNull String dequoted) {
         return dequoted.replace("$(", " ").replace('`', ' ')
             .replace('(', ' ').replace(')', ' ');
+    }
+
+    /**
+     * Quote-aware pre-pass. Inside a quoted string the shell operators
+     * semicolon, pipe, ampersand, redirect signs and newlines are plain text, so they are replaced by
+     * a two-character marker ({@code MASK} + letter) before the command is
+     * split into segments. {@code python3 -c "import sys; print(1)"},
+     * {@code git commit -m "wip; [skip ci]"} and {@code grep -E "zsh|bash"}
+     * therefore stay one command each. A double-quoted span that holds
+     * {@code $(} or a backtick is left alone, because the shell does run
+     * what is inside it. An unterminated quote is left alone too (fail
+     * safe). Commands that run text (shells, wrappers, {@code trap}) get the
+     * unmasked text assessed again, see {@link #unmask}.
+     */
+    @NonNull
+    static String maskQuoted(@NonNull String raw) {
+        StringBuilder out = new StringBuilder(raw.length());
+        int n = raw.length();
+        int i = 0;
+        while (i < n) {
+            char c = raw.charAt(i);
+            if (c == '\\' && i + 1 < n) {
+                out.append(c).append(raw.charAt(i + 1));
+                i += 2;
+                continue;
+            }
+            if (c != '\'' && c != '"') {
+                out.append(c);
+                i++;
+                continue;
+            }
+            int end = -1;
+            for (int j = i + 1; j < n; j++) {
+                char d = raw.charAt(j);
+                if (c == '"' && d == '\\') {
+                    j++;
+                } else if (d == c) {
+                    end = j;
+                    break;
+                }
+            }
+            if (end < 0) {
+                out.append(raw, i, n);
+                break;
+            }
+            String body = raw.substring(i + 1, end);
+            boolean live = c == '"' && (body.contains("$(") || body.indexOf('`') >= 0);
+            out.append(c);
+            for (int k = 0; k < body.length(); k++) {
+                char d = body.charAt(k);
+                String marker = live ? null : maskLetter(d);
+                if (marker != null) out.append(MASK).append(marker);
+                else out.append(d);
+            }
+            out.append(c);
+            i = end + 1;
+        }
+        return out.toString();
+    }
+
+    @Nullable
+    private static String maskLetter(char c) {
+        switch (c) {
+            case ';': return "s";
+            case '|': return "p";
+            case '&': return "a";
+            case '>': return "g";
+            case '<': return "l";
+            case '\n': return "n";
+            case '\r': return "r";
+            default: return null;
+        }
+    }
+
+    /** Puts the operator characters hidden by {@link #maskQuoted} back. */
+    @NonNull
+    static String unmask(@NonNull String masked) {
+        if (masked.indexOf(MASK) < 0) return masked;
+        StringBuilder out = new StringBuilder(masked.length());
+        for (int i = 0; i < masked.length(); i++) {
+            char c = masked.charAt(i);
+            if (c == MASK && i + 1 < masked.length()) {
+                char l = masked.charAt(i + 1);
+                char orig = l == 's' ? ';' : l == 'p' ? '|' : l == 'a' ? '&' : l == 'g' ? '>'
+                    : l == 'l' ? '<' : l == 'n' ? '\n' : l == 'r' ? '\r' : '\0';
+                if (orig != '\0') {
+                    out.append(orig);
+                    i++;
+                    continue;
+                }
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** Variables the command line assigns, by how much their value can be trusted. */
+    private static final class VarInfo {
+        /** Assigned from a substitution, another variable, {@code read}, a loop ... */
+        final java.util.Set<String> dynamic = new java.util.HashSet<>();
+        /** Assigned a plain literal. */
+        final java.util.Set<String> literal = new java.util.HashSet<>();
+    }
+
+    @NonNull
+    private static VarInfo collectVariables(@NonNull String deq) {
+        VarInfo info = new VarInfo();
+        for (Segment segment : segments(deq)) {
+            List<String> w = segment.words;
+            for (int i = 0; i < w.size(); i++) {
+                String word = w.get(i);
+                String name = assignmentName(word);
+                if (name != null) {
+                    String value = word.substring(word.indexOf('=') + 1);
+                    if (value.indexOf('$') >= 0 || value.indexOf('`') >= 0) info.dynamic.add(name);
+                    else info.literal.add(name);
+                    continue;
+                }
+                String base = baseName(word);
+                boolean namesFollow = base.equals("read") || base.equals("mapfile")
+                    || base.equals("readarray") || base.equals("getopts")
+                    || base.equals("for") || base.equals("select")
+                    || (base.equals("printf") && i + 1 < w.size() && w.get(i + 1).equals("-v"));
+                if (!namesFollow) continue;
+                for (int j = i + 1; j < w.size(); j++) {
+                    String candidate = w.get(j);
+                    if (candidate.matches("[a-z_][a-z0-9_]*")) info.dynamic.add(candidate);
+                    if (base.equals("for") || base.equals("select")) break;
+                }
+            }
+        }
+        return info;
     }
 
     /** One command between separators, remembering the separator before it. */
@@ -1390,7 +1557,7 @@ public final class BabyActionCatalog {
         String skeleton = templateSkeleton(command);
         String subject = skeleton != null ? skeleton : command;
         try {
-            return assessDangerNormalized(subject, patterns);
+            return assessDangerNormalized(subject, patterns, 0);
         } catch (RuntimeException e) {
             // Fail safe: a command this check cannot parse is asked about.
             return "unreadable command";
@@ -1400,9 +1567,11 @@ public final class BabyActionCatalog {
     @Nullable
     private static String assessDangerNormalized(
         @NonNull String command,
-        @NonNull java.util.List<String> patterns
+        @NonNull java.util.List<String> patterns,
+        int depth
     ) {
-        String deq = dequote(command);
+        if (depth > MAX_PAYLOAD_DEPTH) return "nested command";
+        String deq = dequote(maskQuoted(command));
         if (deq.replaceAll("\\s+", "").contains(":(){")) return ":(){";
         String clean = flattenSubstitutions(deq);
         List<String> words = shellWords(clean);
@@ -1453,7 +1622,9 @@ public final class BabyActionCatalog {
                 }
             }
         }
-        return structuralDanger(command, deq);
+        String trapLabel = trapDanger(deq);
+        if (trapLabel != null) return trapLabel;
+        return structuralDanger(command, deq, patterns, depth);
     }
 
     /** True for a redirection operator word such as {@code 2>}, {@code >>file}, {@code <}. */
@@ -1510,6 +1681,66 @@ public final class BabyActionCatalog {
         return idx;
     }
 
+    @NonNull
+    private static String joinWords(@NonNull List<String> words) {
+        StringBuilder sb = new StringBuilder();
+        for (String word : words) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(word);
+        }
+        return sb.toString();
+    }
+
+    /** Commands that hand a quoted argument to a shell (or run it as code). */
+    private static boolean runsText(@NonNull String cmd) {
+        return isShellLike(cmd) || RUNS_TEXT.contains(cmd);
+    }
+
+    /**
+     * GNU sed can run commands: {@code s/x/y/e} executes the result and the
+     * {@code e} command executes a command (alone or after an address).
+     * {@code script} is the unmasked, dequoted text of the arguments.
+     */
+    static boolean sedRunsCommands(@NonNull String script) {
+        String text = " " + script;
+        java.util.regex.Matcher m = SED_S_COMMAND.matcher(text);
+        while (m.find()) {
+            if (m.group(2).indexOf('e') >= 0) return true;
+        }
+        String rest = SED_S_COMMAND.matcher(text).replaceAll(" ");
+        rest = SED_Y_COMMAND.matcher(rest).replaceAll(" ");
+        rest = SED_ADDRESS.matcher(rest).replaceAll(" ");
+        return SED_E_COMMAND.matcher(rest).find();
+    }
+
+    /**
+     * {@code trap} runs its first argument as shell code when the signal arrives, so a
+     * handler built from an expansion or substitution is asked about.
+     */
+    @Nullable
+    private static String trapDanger(@NonNull String deq) {
+        for (Segment segment : segments(deq)) {
+            List<String> w = segment.words;
+            int idx = effectiveCommandIndex(w, new int[1]);
+            if (idx < w.size() && baseName(w.get(idx)).equals("trap")
+                && trapHandlerIsDynamic(w.subList(idx + 1, w.size()))) {
+                return "trap handler";
+            }
+        }
+        return null;
+    }
+
+    /** True when the handler text given to {@code trap} holds an expansion or substitution. */
+    static boolean trapHandlerIsDynamic(@NonNull List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            boolean option = arg.equals("--") || (arg.length() > 1 && arg.charAt(0) == '-');
+            if (option) continue;
+            return arg.contains("$") || arg.contains("`");
+        }
+        return false;
+    }
+
     private static boolean isShellLike(@NonNull String cmd) {
         return SHELLS.contains(cmd) || SHELL_LIKE.contains(cmd);
     }
@@ -1521,12 +1752,19 @@ public final class BabyActionCatalog {
     /** Commands the wrapper scan looks for among the words after a wrapper. */
     private static boolean isInterestingCommand(@NonNull String cmd) {
         return isShellLike(cmd) || isInterpreter(cmd) || cmd.equals("termux-reset")
+            || cmd.equals("trap") || AWKS.contains(cmd) || SEDS.contains(cmd)
             || cmd.equals("alias") || cmd.equals("proot-distro") || cmd.equals("git");
     }
 
     /** Dangers that do not depend on the user's pattern list. */
     @Nullable
-    private static String structuralDanger(@NonNull String original, @NonNull String deq) {
+    private static String structuralDanger(
+        @NonNull String original,
+        @NonNull String deq,
+        @NonNull java.util.List<String> patterns,
+        int depth
+    ) {
+        VarInfo vars = collectVariables(deq);
         String lowerRaw = java.text.Normalizer.normalize(original, java.text.Normalizer.Form.NFKC)
             .toLowerCase(Locale.US);
         // ANSI-C / locale quoting and $IFS can spell any word.
@@ -1598,6 +1836,21 @@ public final class BabyActionCatalog {
                     if (i != idx && isInterestingCommand(baseName(w.get(i)))) candidates.add(i);
                 }
             }
+            // Text that a shell will run again (sh -c "a; b", eval, trap, find -exec sh -c ...):
+            // the quoted operators are real operators there, so judge the unmasked text as a
+            // command line of its own. A plain command (git, grep, python3 -c ...) keeps its
+            // quoted text as text.
+            boolean carrier = false;
+            for (int ci : candidates) {
+                if (runsText(baseName(w.get(ci)))) carrier = true;
+            }
+            if (carrier) {
+                String text = joinWords(w);
+                if (text.indexOf(MASK) >= 0) {
+                    String inner = assessDangerNormalized(unmask(text), patterns, depth + 1);
+                    if (inner != null) return inner;
+                }
+            }
             boolean sawDownloader = false;
             for (int ci : candidates) {
                 String commandWord = w.get(ci);
@@ -1608,6 +1861,16 @@ public final class BabyActionCatalog {
                 boolean dynamicWord = cmd.indexOf('$') >= 0 || cmd.indexOf('`') >= 0
                     || (commandWord.indexOf('$') >= 0 && commandWord.indexOf('/') < 0);
                 if (dynamicWord && simpleExpansionName(commandWord) == null) {
+                    return "command from variable";
+                }
+                // A whole-word $x as the command: fine for a literal value assigned in this
+                // line (x=ls; $x); anything built by substitution, read from input, looped
+                // over or never assigned here (an environment variable) is asked about.
+                String commandVar = ci == idx ? simpleExpansionName(commandWord) : null;
+                // "$subst" is the placeholder for a substitution, judged elsewhere.
+                if (commandVar != null && !commandVar.equals("subst") && (vars.dynamic.contains(commandVar)
+                    || (!vars.literal.contains(commandVar)
+                    && !CALM_COMMAND_VARIABLES.contains(commandVar)))) {
                     return "command from variable";
                 }
                 if (cmd.equals("alias")) return "alias";
@@ -1642,7 +1905,15 @@ public final class BabyActionCatalog {
                         && (arg.indexOf('c') > 0 || arg.indexOf('e') > 0)) {
                         dashC = true;
                     }
-                    if (arg.equals("--command")) dashC = true;
+                    if (arg.equals("--command") || arg.equals("--eval") || arg.equals("--print")
+                        || arg.equals("--exec")) {
+                        dashC = true;
+                    }
+                    // php -r CODE; node/ruby/perl -p CODE
+                    if (interpreter && (arg.equals("-r") || arg.equals("-p")
+                        || arg.equals("-pe") || arg.equals("-ne"))) {
+                        dashC = true;
+                    }
                     code.append(arg).append(' ');
                 }
                 if (cmd.equals("eval") && (dynamic || args.isEmpty())) return "eval";
@@ -1653,8 +1924,15 @@ public final class BabyActionCatalog {
                     return cmd + " <<";
                 }
                 // The code may hold ";" (which split it into segments), so judge the whole line.
-                if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(deq).find()) {
+                if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(joinWords(args)).find()) {
                     return cmd + " code";
+                }
+                if (AWKS.contains(cmd)
+                    && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
+                    return cmd + " runs commands";
+                }
+                if (SEDS.contains(cmd) && sedRunsCommands(unmask(joinWords(args)))) {
+                    return cmd + " runs commands";
                 }
                 if (cmd.equals("proot-distro") && !args.isEmpty()
                     && PROOT_DESTRUCTIVE.contains(args.get(0))) {
@@ -1670,8 +1948,11 @@ public final class BabyActionCatalog {
                     }
                 }
                 if (DOWNLOADERS.contains(cmd)) sawDownloader = true;
-                // Download first, run it later in the same command line.
-                else if (downloaded && !piped && (shellLike || interpreter) && !cmd.equals("eval")) {
+                // Download first, run it later in the same command line: through a shell or
+                // interpreter (sh f, python f), or by running the file itself (./f, ~/f).
+                else if (downloaded && !piped && !cmd.equals("eval")
+                    && (shellLike || interpreter
+                    || (ci == idx && commandWord.indexOf('/') >= 0))) {
                     return "download, then " + cmd;
                 }
             }
