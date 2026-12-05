@@ -121,7 +121,7 @@ public class BabyPreferencesModeTest {
 
     @Test
     public void salvage_handlesEscapedQuotesAndFindExec() {
-        String raw = "[{\"id\":\"a\",\"label\":\"Find\",\"command\":\"find . -exec {} \\\;\"},"
+        String raw = "[{\"id\":\"a\",\"label\":\"Find\",\"command\":\"find . -exec {} \\\\;\"},"
             + "{\"id\":\"b\",\"label\":\"Say\",\"command\":\"echo \\\"}\\\"\"}";
         List<BabyCustomCommand> salvaged = BabyPreferences.salvageCustomCommands(raw);
         assertEquals(2, salvaged.size());
