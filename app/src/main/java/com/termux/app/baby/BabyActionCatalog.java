@@ -1198,7 +1198,7 @@ public final class BabyActionCatalog {
 
     /**
      * Quote-aware pre-pass. Inside a quoted string the shell operators
-     * {@code ; | & > <} and newlines are plain text, so they are replaced by
+     * semicolon, pipe, ampersand, redirect signs and newlines are plain text, so they are replaced by
      * a two-character marker ({@code MASK} + letter) before the command is
      * split into segments. {@code python3 -c "import sys; print(1)"},
      * {@code git commit -m "wip; [skip ci]"} and {@code grep -E "zsh|bash"}
