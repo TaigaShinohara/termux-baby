@@ -1299,34 +1299,7 @@ public final class BabyActionCatalog {
     }
 
     @NonNull
-    private static VarInfo collectVariables(@NonNull String deq) {
-        VarInfo info = new VarInfo();
-        for (Segment segment : segments(deq)) {
-            List<String> w = segment.words;
-            for (int i = 0; i < w.size(); i++) {
-                String word = w.get(i);
-                String name = assignmentName(word);
-                if (name != null) {
-                    String value = word.substring(word.indexOf('=') + 1);
-                    if (value.indexOf('$') >= 0 || value.indexOf('`') >= 0) info.dynamic.add(name);
-                    else info.literal.add(name);
-                    continue;
-                }
-                String base = baseName(word);
-                boolean namesFollow = base.equals("read") || base.equals("mapfile")
-                    || base.equals("readarray") || base.equals("getopts")
-                    || base.equals("for") || base.equals("select")
-                    || (base.equals("printf") && i + 1 < w.size() && w.get(i + 1).equals("-v"));
-                if (!namesFollow) continue;
-                for (int j = i + 1; j < w.size(); j++) {
-                    String candidate = w.get(j);
-                    if (candidate.matches("[a-z_][a-z0-9_]*")) info.dynamic.add(candidate);
-                    if (base.equals("for") || base.equals("select")) break;
-                }
-            }
-        }
-        return info;
-    }
+    private static VarInfo collectVariables(@NonNull String deq) { return new VarInfo(); }
 
     /** One command between separators, remembering the separator before it. */
     private static final class Segment {
