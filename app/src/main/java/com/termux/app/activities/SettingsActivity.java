@@ -91,10 +91,10 @@ public class SettingsActivity extends AppCompatActivity {
             // and update the widget state manually instead.
             SwitchPreferenceCompat defaultModePref = findPreference("baby_default_mode");
             if (defaultModePref != null) {
-                defaultModePref.setChecked(BabyPreferences.isBabyMode(context));
+                defaultModePref.setChecked(BabyPreferences.isDefaultBabyMode(context));
                 defaultModePref.setOnPreferenceChangeListener((preference, newValue) -> {
                     if (newValue instanceof Boolean) {
-                        BabyPreferences.setBabyMode(context, (Boolean) newValue);
+                        BabyPreferences.setDefaultBabyMode(context, (Boolean) newValue);
                         defaultModePref.setChecked((Boolean) newValue);
                     }
                     return false;
