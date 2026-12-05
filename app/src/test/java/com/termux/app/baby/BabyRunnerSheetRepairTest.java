@@ -2,7 +2,6 @@ package com.termux.app.baby;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Dialog;
@@ -221,6 +220,5 @@ public class BabyRunnerSheetRepairTest {
         Dialog after = ShadowDialog.getLatestDialog();
         // The only dialog around is the sheet itself.
         assertTrue(before == after || !(after instanceof AlertDialog));
-        assertNull(null);
     }
 }
