@@ -344,7 +344,7 @@ public class BabyExecCoreRound2Test {
         BabyInterruptedRunStore.clearRepair(context);
         BabyRunSessions sessions = new BabyRunSessions(context, executor);
         BabyRunSession install = sessions.registry.create(
-            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 300; }; pkg"),
+            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 300; }; pkg install"),
             BabyAction.OutputFormat.INSTALL, 300, null, "install_x");
         install.start(executor);
         Thread.sleep(300);
@@ -409,7 +409,7 @@ public class BabyExecCoreRound2Test {
             BabyAction.OutputFormat.GENERIC, 60, null, null);
         blocker.start(executor);
         BabyRunSession queued = sessions.registry.create(
-            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 300; }; pkg"),
+            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 300; }; pkg install"),
             BabyAction.OutputFormat.INSTALL, 300, null, "install_q");
         queued.start(executor);
         assertEquals(BabyRunSession.State.QUEUED, queued.getState());
@@ -429,7 +429,7 @@ public class BabyExecCoreRound2Test {
         BabyInterruptedRunStore.clearRepair(context);
         BabyRunSessions sessions = new BabyRunSessions(context, executor);
         BabyRunSession install = sessions.registry.create(
-            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 1; }; pkg"),
+            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 1; }; pkg install"),
             BabyAction.OutputFormat.INSTALL, 60, null, "install_y");
         install.start(executor);
         BabyRunSession ls = sessions.registry.create(

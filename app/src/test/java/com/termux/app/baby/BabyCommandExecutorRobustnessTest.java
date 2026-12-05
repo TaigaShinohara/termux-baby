@@ -382,7 +382,7 @@ public class BabyCommandExecutorRobustnessTest {
         assertNull("plain failure must not offer repair", BabyInterruptedRunStore.getPendingRepair(context));
 
         BabyRunSession stopped = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 30; }; pkg"),
+            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 30; }; pkg install"),
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         BabyInterruptedRunStore.begin(context, stopped);
         stopped.start(executor);
@@ -396,7 +396,7 @@ public class BabyCommandExecutorRobustnessTest {
 
         // A later successful package run clears it.
         BabyRunSession ok = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, "pkg() { :; }; pkg",
+            "Install", R.drawable.ic_baby_sparkle, "pkg() { :; }; pkg install",
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         ok.start(executor);
         waitForState(ok, BabyRunSession.State.SUCCESS);
