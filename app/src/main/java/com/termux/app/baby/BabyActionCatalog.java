@@ -4894,6 +4894,29 @@ public final class BabyActionCatalog {
     }
 
     /** Tracks the folder a {@code cd}/{@code pushd} moves into, as far as it can be known. */
+    /**
+     * Round 7: true only for a literal path that is {@code ~/.ssh} or {@code ~/.gnupg} (or the
+     * same under the Termux home) or something inside them. A path with {@code ..} or {@code .}
+     * parts, an expansion or a wildcard is not: it may only start like one of these.
+     */
+    static boolean isSecretFolderPath(@NonNull String target) {
+        if (target.indexOf('$') >= 0 || target.indexOf('`') >= 0 || target.indexOf('*') >= 0
+            || target.indexOf('?') >= 0 || target.indexOf('[') >= 0 || target.indexOf('{') >= 0) {
+            return false;
+        }
+        for (String part : target.split("/", -1)) {
+            if (part.equals("..") || part.equals(".")) return false;
+        }
+        String t = target.replaceAll("/{2,}", "/");
+        for (String root : new String[] {"~/", TERMUX_HOME + "/"}) {
+            for (String folder : new String[] {".ssh", ".gnupg"}) {
+                String base = root + folder;
+                if (t.equals(base) || t.startsWith(base + "/")) return true;
+            }
+        }
+        return false;
+    }
+
     private static final java.util.regex.Pattern CHMOD_REMOVE_CLAUSE =
         java.util.regex.Pattern.compile("[ugoa]*-[rwxXst]+|[ugo]+=|u=rw?|u=r");
 
@@ -4925,10 +4948,7 @@ public final class BabyActionCatalog {
             if (t.charAt(1) != '0' || t.charAt(2) != '0') return false;
             if (((t.charAt(0) - '0') & 1) == 0) return true; // owner without execute
             for (String target : targets) {
-                if (!(target.startsWith("~/.ssh") || target.startsWith("~/.gnupg")
-                    || target.contains("/.ssh") || target.contains("/.gnupg"))) {
-                    return false;
-                }
+                if (!isSecretFolderPath(target)) return false;
             }
             return true;
         }

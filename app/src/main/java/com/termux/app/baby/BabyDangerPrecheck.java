@@ -731,7 +731,8 @@ final class BabyDangerPrecheck {
         "tail", "less", "more", "sort", "uniq", "wc", "cut", "tr", "nl", "column", "cat", "tee",
         "jq", "sed");
     private static final Set<String> OPTION_SENSITIVE = set("tar", "sort", "man", "ssh", "scp",
-        "sftp", "rsync", "bsdtar", "find", "sed", "gsed", "awk", "gawk", "mawk", "nawk");
+        "sftp", "rsync", "bsdtar", "find", "sed", "gsed", "awk", "gawk", "mawk", "nawk", "rg",
+        "less", "more", "jq");
     private static final Set<String> SUBSCRIPT_BUILTINS = set("let", "declare", "typeset", "local",
         "read", "printf", "readonly", "export", "unset", "test", "mapfile", "readarray");
 
@@ -897,6 +898,11 @@ final class BabyDangerPrecheck {
     @Nullable
     private static String filterCheck(@NonNull String lname, @NonNull List<W> args) {
         if (!STAGE_FILTERS.contains(lname)) return PIPE_STAGE;
+        // An unquoted expansion is split into words by the shell, so it can carry an option that
+        // runs a program (rg --pre, less +!, sort --compress-prog) past the checks below.
+        for (W a : args) {
+            if (a.unq) return OPTION_CODE;
+        }
         switch (lname) {
             case "rg":
                 for (W a : args) {

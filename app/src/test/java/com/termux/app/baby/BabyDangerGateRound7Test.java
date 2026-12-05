@@ -1055,6 +1055,29 @@ public class BabyDangerGateRound7Test {
             "chmod --reference=a ~/.ssh/b", "chmod go+r ~/.ssh/id_ed25519");
     }
 
+    /** Review finding 1: "..", "." and expansions after .ssh must not make chmod 700 calm. */
+    @Test
+    public void chmodSecretFolderCheckResolvesThePath() {
+        mustAsk("chmod 700 ~/.ssh/../../usr/bin/evil",
+            "chmod 700 /tmp/x/.ssh/../../../data/data/com.termux/files/usr/bin/ls",
+            "chmod 700 ~/.ssh/./../../usr/bin/x", "chmod 700 ~/.sshx/y", "chmod 700 ~/.ssh*/x", "chmod 700 ~/.ssh/$x",
+            "chmod 700 ~/.ssh/../.ssh/../../usr/bin/x", "chmod 700 $PREFIX/.ssh/x");
+        // Outside a protected place the mode does not matter, so a look-alike folder there is calm.
+        mustBeCalm("chmod 700 /tmp/.ssh/x", "chmod 700 /x/.gnupg", "chmod 700 ~/.ssh", "chmod 700 ~/.ssh/id_ed25519", "chmod 700 ~/.gnupg",
+            "chmod 700 ~//.ssh/key", "chmod 700 /data/data/com.termux/files/home/.ssh/key");
+    }
+
+    /** Review finding 2: an unquoted expansion can inject a code-taking option into a filter. */
+    @Test
+    public void unquotedExpansionsInFilterArgumentsAsk() {
+        mustAsk("echo a | rg $x file", "echo a | less $x", "echo a | sort $x", "echo a | grep $x f",
+            "echo a | head $x", "echo a | jq $x", "echo a | tee $x", "echo a | sed $x",
+            "echo a | cut ${x}", "echo a | rg $(echo --pre=sh) f", "echo a | less `echo x`",
+            "rg $x file", "less $x", "more $x", "jq $x f");
+        mustBeCalm("echo a | rg \"$x\" file", "echo a | grep \"$x\"", "cat f | grep \"$PREFIX\"",
+            "echo a | grep hello", "less \"$f\"");
+    }
+
     @Test
     public void npxVersionIsCalm_butRunningAPackageAsks() {
         mustBeCalm("npx --version", "npx -v", "npx --help", "npx -h");
