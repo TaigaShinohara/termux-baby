@@ -213,10 +213,12 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             if (!snapshot.toString().equals(lastForwardedSessionStates)) {
                 lastForwardedSessionStates = snapshot.toString();
                 buildGrid();
-                updateRepairBanner();
                 refreshInstallerSheet();
                 hostCallbacks.onRunSessionsChanged();
             }
+            // Hidden/closed runs change hasRunning() and the pending repair
+            // without changing the visible snapshot; the banner is cheap.
+            updateRepairBanner();
         };
         runSessionRegistry.addListener(registryListener);
 
@@ -472,9 +474,14 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     /** Runs a user-registered custom shortcut command. */
     public void runCustomCommand(@NonNull BabyCustomCommand custom) {
         if (!isEasyShowable()) return;
+        // Timeout and format follow the COMMAND, not the entry point: a package
+        // manager killed after 20 s leaves dpkg half-done (round-3 A HIGH-1).
+        final boolean pkg = BabyInterruptedRunStore.isPackageCommand(custom.command);
         confirmCommand(custom.label, custom.command, true, () -> openRunnerSheet(
             custom.label, R.drawable.ic_baby_terminal, custom.command,
-            BabyAction.OutputFormat.GENERIC, BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
+            pkg ? BabyAction.OutputFormat.INSTALL : BabyAction.OutputFormat.GENERIC,
+            pkg ? BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS
+                : BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
             custom.label, custom.id));
     }
 

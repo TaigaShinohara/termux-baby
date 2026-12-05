@@ -1123,6 +1123,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             .setTitle(R.string.baby_session_close_title)
             .setMessage(getString(R.string.baby_session_close_run_message, runSession.title)
                 + (runSession.outputFormat == BabyAction.OutputFormat.INSTALL
+                        || com.termux.app.baby.BabyInterruptedRunStore.isPackageCommand(runSession.command)
                     ? "\n" + getString(R.string.baby_p1_stop_install_warning) : ""))
             .setNegativeButton(R.string.baby_install_confirm_cancel, null)
             .setPositiveButton(R.string.baby_session_close_button, (dialog, which) -> {
