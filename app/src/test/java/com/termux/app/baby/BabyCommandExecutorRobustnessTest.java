@@ -47,9 +47,14 @@ public class BabyCommandExecutorRobustnessTest {
         executor.shutdown();
     }
 
+    /** The executor PATH only has $PREFIX/bin; host tools live in /bin on a JVM. */
+    private static String p(String command) {
+        return "export PATH=\"$PATH:/bin:/usr/bin\"; " + command;
+    }
+
     private BabyCommandExecutor.ExecutionResult run(String command, int timeoutSeconds) {
         return executor.executeBlocking(
-            command, timeoutSeconds, new BabyCommandExecutor.ExecutionHandle(), null);
+            p(command), timeoutSeconds, new BabyCommandExecutor.ExecutionHandle(), null);
     }
 
     private static void waitForState(BabyRunSession session, BabyRunSession.State expected)
@@ -145,7 +150,7 @@ public class BabyCommandExecutorRobustnessTest {
         AtomicReference<BabyCommandExecutor.ExecutionResult> got = new AtomicReference<>();
         CountDownLatch done = new CountDownLatch(1);
         BabyCommandExecutor.ExecutionHandle handle = executor.executeAsync(
-            "sleep 60", 120, new BabyCommandExecutor.Callback() {
+            p("sleep 60"), 120, new BabyCommandExecutor.Callback() {
                 @Override
                 public void onOutputChunk(String output) {
                 }
@@ -193,7 +198,7 @@ public class BabyCommandExecutorRobustnessTest {
 
     @Test
     public void stopProcessTree_cooperativeProcessExitsOnFirstSignal() throws Exception {
-        Process process = new ProcessBuilder("/bin/sh", "-c", "sleep 60").start();
+        Process process = new ProcessBuilder("/bin/sh", "-c", p("sleep 60")).start();
         try {
             Thread.sleep(300);
             long start = System.currentTimeMillis();
@@ -212,7 +217,7 @@ public class BabyCommandExecutorRobustnessTest {
     public void secondRun_isQueuedUntilTheFirstFinishes() throws Exception {
         BabyRunSessionRegistry registry = new BabyRunSessionRegistry();
         BabyRunSession first = registry.create(
-            "First", R.drawable.ic_baby_sparkle, "sleep 2; echo one",
+            "First", R.drawable.ic_baby_sparkle, p("sleep 2; echo one"),
             BabyAction.OutputFormat.GENERIC, 30, null, null);
         BabyRunSession second = registry.create(
             "Second", R.drawable.ic_baby_sparkle, "echo two",
@@ -235,7 +240,7 @@ public class BabyCommandExecutorRobustnessTest {
     public void cancelWhileQueued_endsCancelledWithoutRunning() throws Exception {
         BabyRunSessionRegistry registry = new BabyRunSessionRegistry();
         BabyRunSession first = registry.create(
-            "First", R.drawable.ic_baby_sparkle, "sleep 3",
+            "First", R.drawable.ic_baby_sparkle, p("sleep 3"),
             BabyAction.OutputFormat.GENERIC, 30, null, null);
         BabyRunSession second = registry.create(
             "Second", R.drawable.ic_baby_sparkle, "echo should-not-run",
@@ -285,7 +290,7 @@ public class BabyCommandExecutorRobustnessTest {
         buffer.append("10%\r20%\r100%\nnext\r\nline3\n");
         assertEquals("100%\nnext\nline3\n", buffer.toString());
 
-        BabyOutputBuffer small = new BabyOutputBuffer(10, 30);
+        BabyOutputBuffer small = new BabyOutputBuffer(20, 30);
         for (int i = 0; i < 50; i++) small.append("line number " + i + "\n");
         String text = small.toString();
         assertTrue(text.startsWith("line number 0\n"));
@@ -366,7 +371,7 @@ public class BabyCommandExecutorRobustnessTest {
 
         // A killed install leaves a repair offer.
         BabyRunSession installing = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, "pkg install -y python; sleep 30",
+            "Install", R.drawable.ic_baby_sparkle, "pkg install -y python",
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         assertTrue(BabyInterruptedRunStore.isPackageCommand(installing.command));
         BabyInterruptedRunStore.begin(context, installing);
@@ -377,7 +382,7 @@ public class BabyCommandExecutorRobustnessTest {
         assertNull("plain failure must not offer repair", BabyInterruptedRunStore.getPendingRepair(context));
 
         BabyRunSession stopped = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, "echo pkg; sleep 30",
+            "Install", R.drawable.ic_baby_sparkle, p("echo pkg; sleep 30"),
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         BabyInterruptedRunStore.begin(context, stopped);
         stopped.start(executor);

@@ -25,7 +25,7 @@ final class BabyOutputBuffer {
     static final int DEFAULT_HEAD_CHARS = 8 * 1024;
     static final int DEFAULT_TAIL_CHARS = 56 * 1024;
     /** One pathological line (a minified blob) must not blow the budget. */
-    static final int MAX_LINE_CHARS = 16 * 1024;
+    static final int MAX_LINE_CHARS = DEFAULT_HEAD_CHARS + DEFAULT_TAIL_CHARS;
 
     private final int headCap;
     private final int tailCap;
