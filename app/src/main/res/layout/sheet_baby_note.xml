@@ -85,7 +85,7 @@
         android:text="@string/baby_note_recent_title"
         android:textAppearance="@style/TextAppearance.Baby.Title" />
 
-    <androidx.core.widget.NestedScrollView
+    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="160dp"
         android:layout_marginTop="8dp"
@@ -97,7 +97,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical" />
-    </androidx.core.widget.NestedScrollView>
+    </ScrollView>
 
     <TextView
         android:id="@+id/note_empty_text"

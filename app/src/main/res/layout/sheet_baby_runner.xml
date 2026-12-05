@@ -62,7 +62,7 @@
 
     <!-- Everything between the header and the action row scrolls, so on a
          short or landscape screen the Stop / Close row below stays in reach. -->
-    <androidx.core.widget.NestedScrollView
+    <ScrollView
         android:id="@+id/runner_body_scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -230,7 +230,7 @@
         android:textAppearance="@style/TextAppearance.Baby.Body"
         android:textColor="@color/baby_primary" />
 
-    <androidx.core.widget.NestedScrollView
+    <ScrollView
         android:id="@+id/runner_raw_scroll"
         android:nestedScrollingEnabled="true"
         android:overScrollMode="ifContentScrolls"
@@ -246,7 +246,7 @@
             android:layout_height="wrap_content"
             android:textAppearance="@style/TextAppearance.Baby.Code"
             android:textIsSelectable="true" />
-    </androidx.core.widget.NestedScrollView>
+    </ScrollView>
 
     <!-- Graduation row: run it over there, or type it yourself. Hidden
          while a run is in flight (using it would cancel the run). -->
@@ -279,7 +279,7 @@
             app:iconTint="@color/baby_primary" />
     </LinearLayout>
         </LinearLayout>
-    </androidx.core.widget.NestedScrollView>
+    </ScrollView>
 
     <!-- Bottom Thumb-Zone Action Row -->
     <LinearLayout
