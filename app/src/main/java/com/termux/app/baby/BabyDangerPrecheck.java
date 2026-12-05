@@ -372,7 +372,8 @@ final class BabyDangerPrecheck {
                     return;
                 }
                 String inner = s.substring(i + 2, j);
-                if (inner.indexOf('`') >= 0 || inner.contains("$(")) {
+                if (inner.indexOf('`') >= 0 || inner.contains("$(") || inner.startsWith("!")
+                    || inner.indexOf('@') >= 0) {
                     out.bad = true;
                     return;
                 }
@@ -706,7 +707,9 @@ final class BabyDangerPrecheck {
     // Per-tool rules
     // ---------------------------------------------------------------------------------------
 
-    private static final Pattern PY = Pattern.compile("^(?:python|pypy)[0-9.]*w?$");
+    private static final Pattern PY = Pattern.compile("^(?:python|pypy)[0-9.]*[tw]?$");
+    /** A name ending in a dotted version (pip3.11, ruby3.2, tool2.0): treated with suspicion. */
+    private static final Pattern VERSIONED = Pattern.compile("^.*[0-9]+(?:\\.[0-9]+)+[a-z]?$");
     private static final Pattern PERL = Pattern.compile("^perl[0-9.]*$");
     private static final Pattern RUBY = Pattern.compile("^ruby[0-9.]*$");
     private static final Pattern PHP = Pattern.compile("^php[0-9.]*$");
@@ -718,7 +721,7 @@ final class BabyDangerPrecheck {
         "tail", "less", "more", "sort", "uniq", "wc", "cut", "tr", "nl", "column", "cat", "tee",
         "jq", "sed");
     private static final Set<String> OPTION_SENSITIVE = set("tar", "sort", "man", "ssh", "scp",
-        "sftp", "rsync", "bsdtar");
+        "sftp", "rsync", "bsdtar", "find", "sed", "gsed", "awk", "gawk", "mawk", "nawk");
     private static final Set<String> SUBSCRIPT_BUILTINS = set("let", "declare", "typeset", "local",
         "read", "printf", "readonly", "export", "unset", "test", "mapfile", "readarray");
 
@@ -728,6 +731,12 @@ final class BabyDangerPrecheck {
     ) {
         String lname = name.toLowerCase(Locale.ROOT);
         if (stage) return filterCheck(lname, args);
+        if (lname.equals("git")) {
+            // git -c key=value and git <alias> are decided by the first two words.
+            for (int k = 0; k < Math.min(2, args.size()); k++) {
+                if (args.get(k).unq) return UNCHECKABLE;
+            }
+        }
         if (OPTION_SENSITIVE.contains(lname)) {
             for (W a : args) {
                 if (a.unq) return UNCHECKABLE; // an unquoted expansion can inject options
@@ -744,6 +753,9 @@ final class BabyDangerPrecheck {
         String interp = interpreterFamily(lname);
         if (interp != null) return interpreterCheck(interp, args);
         if (PIP.matcher(lname).matches()) return pipCheck(args, 0);
+        // Any other name that ends in a dotted version is an interpreter or tool the app does
+        // not know (python3.12 and pip3.11 are known above): it cannot be told apart from one.
+        if (VERSIONED.matcher(lname).matches() && !lname.contains("/")) return SCRIPT_SOURCE;
         switch (lname) {
             case "npm":
             case "pnpm":
@@ -781,9 +793,10 @@ final class BabyDangerPrecheck {
             case "man":
                 return manCheck(args);
             case "ssh":
+                return sshCheck(args, false);
             case "scp":
             case "sftp":
-                return sshCheck(args);
+                return sshCheck(args, true);
             case "rsync":
                 return rsyncCheck(args);
             case "cp":
@@ -1009,6 +1022,7 @@ final class BabyDangerPrecheck {
             while (p < len && (sc.charAt(p) == ' ' || sc.charAt(p) == '!')) p++;
             if (p >= len) return true;
             char cmd = sc.charAt(p++);
+            if (cmd == '{') continue; // a block: its commands are read by the next rounds
             switch (cmd) {
                 case 's': {
                     if (p >= len) return false;
@@ -1353,7 +1367,7 @@ final class BabyDangerPrecheck {
                         }
                         break;
                     }
-                    if (sp.noValueShort.indexOf(ch) >= 0) {
+                    if (sp.noValueShort.indexOf(ch) >= 0 || sp.infoShort.indexOf(ch) >= 0) {
                         if (sp.infoShort.indexOf(ch) >= 0) info = true;
                         continue;
                     }
@@ -1405,7 +1419,9 @@ final class BabyDangerPrecheck {
             }
             parts.add(seg);
         }
-        if (!parts.isEmpty()) {
+        // An absolute path is judged as it is. A relative or ~ path is judged only after a climb
+        // out of the folder (its start is unknown), so dev/x.py is a file and ../../dev/stdin is not.
+        if (!parts.isEmpty() && (abs || ups > 0)) {
             String first = parts.get(0);
             if (first.equals("dev") || first.equals("proc") || first.equals("sys")) return false;
         }
@@ -1762,7 +1778,7 @@ final class BabyDangerPrecheck {
     private static final Set<String> GIT_CONFIG_READ_FLAGS = set("--list", "-l", "--get",
         "--get-all", "--get-regexp", "--name-only", "--show-origin", "--show-scope");
     private static final Set<String> GIT_CONFIG_SCOPE_FLAGS = set("--global", "--local",
-        "--system", "--worktree");
+        "--system", "--worktree", "--add", "--replace-all", "--unset", "--unset-all");
     private static final Pattern REMOTE_HELPER = Pattern.compile("^[A-Za-z0-9_+.-]+::.*");
 
     @Nullable
@@ -1913,15 +1929,25 @@ final class BabyDangerPrecheck {
     }
 
     @Nullable
-    private static String sshCheck(@NonNull List<W> args) {
+    private static String sshCheck(@NonNull List<W> args, boolean wholeLine) {
+        boolean seenHost = false;
         for (int i = 0; i < args.size(); i++) {
             String v = args.get(i).v;
-            if (!v.startsWith("-") || v.length() == 1) break; // the host
+            if (!v.startsWith("-") || v.length() == 1) {
+                // ssh keeps reading options after the host name and stops at the remote command;
+                // scp and sftp may take them anywhere, so every word is read.
+                if (seenHost || !wholeLine) {
+                    if (!wholeLine) break;
+                    continue;
+                }
+                seenHost = true;
+                continue;
+            }
             if (v.startsWith("--")) continue;
             for (int k = 1; k < v.length(); k++) {
                 char ch = v.charAt(k);
                 if (ch == 'F' || ch == 'o' || ch == 'S') return OPTION_CODE;
-                if ("BbcDEeIiJLlmOpPQRWwsv".indexOf(ch) >= 0 && ch != 'v' && ch != 's') {
+                if ("BbcDEeIiJLlmOpPQRWw".indexOf(ch) >= 0) {
                     if (k + 1 >= v.length()) i++; // the value is the next word
                     break;
                 }

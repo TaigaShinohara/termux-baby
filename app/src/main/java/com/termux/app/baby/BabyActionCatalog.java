@@ -4249,6 +4249,12 @@ public final class BabyActionCatalog {
                 return null;
             }
             case "npx": case "bunx": case "pnpx":
+                // Round 7: only asking for the version or help runs nothing.
+                if (args.size() == 1 && (args.get(0).value.equals("--version")
+                    || args.get(0).value.equals("-v") || args.get(0).value.equals("--help")
+                    || args.get(0).value.equals("-h"))) {
+                    return null;
+                }
                 return name + " runs a downloaded package";
             case "pipx": {
                 String v = firstPositional(args);
@@ -4793,6 +4799,9 @@ public final class BabyActionCatalog {
                 return null;
             }
             case "chmod": case "chown": case "chgrp": {
+                // Round 7: tightening permissions is safe (chmod 600 ~/.ssh/id_ed25519). Only a
+                // looser or executable mode in a protected place asks.
+                if (name.equals("chmod") && chmodTightens(args)) return null;
                 boolean modeSeen = false;
                 for (Word a : args) {
                     String v = a.value;
@@ -4866,6 +4875,50 @@ public final class BabyActionCatalog {
     }
 
     /** Tracks the folder a {@code cd}/{@code pushd} moves into, as far as it can be known. */
+    private static final java.util.regex.Pattern CHMOD_REMOVE_CLAUSE =
+        java.util.regex.Pattern.compile("[ugoa]*-[rwxXst]+|[ugo]+=|u=rw?|u=r");
+
+    /**
+     * Round 7: true when the {@code chmod} mode can only remove permissions: a numeric mode with
+     * nothing for group and others and no special bits ({@code 600}, {@code 400}, and {@code 700}
+     * on a folder or file under {@code ~/.ssh} or {@code ~/.gnupg}, where the owner needs it), or
+     * a symbolic mode made of removals ({@code go-rwx}, {@code a-x}). Anything that adds a bit,
+     * an owner-executable mode outside those two folders, or a mode it cannot read is not.
+     */
+    static boolean chmodTightens(@NonNull List<Word> args) {
+        String mode = null;
+        List<String> targets = new ArrayList<>();
+        for (Word a : args) {
+            String v = a.value;
+            if (a.live) return false;
+            if (v.startsWith("--reference")) return false;
+            if (v.startsWith("-") && v.length() > 1 && mode == null
+                && !v.matches("-[ugoa]*[-+=][rwxXst]*(,.*)?")) {
+                continue; // -R, -v, -c ... (a mode such as -x is read as a mode below)
+            }
+            if (mode == null) mode = v;
+            else targets.add(v);
+        }
+        if (mode == null || targets.isEmpty()) return false;
+        if (mode.matches("[0-7]{3,4}")) {
+            if (mode.length() == 4 && mode.charAt(0) != '0') return false;
+            String t = mode.substring(mode.length() - 3);
+            if (t.charAt(1) != '0' || t.charAt(2) != '0') return false;
+            if (((t.charAt(0) - '0') & 1) == 0) return true; // owner without execute
+            for (String target : targets) {
+                if (!(target.startsWith("~/.ssh") || target.startsWith("~/.gnupg")
+                    || target.contains("/.ssh") || target.contains("/.gnupg"))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        for (String clause : mode.split(",", -1)) {
+            if (!CHMOD_REMOVE_CLAUSE.matcher(clause).matches()) return false;
+        }
+        return true;
+    }
+
     private static void trackCd(@NonNull List<Word> args, @NonNull StrictState st) {
         String target = null;
         for (Word a : args) {

@@ -396,7 +396,7 @@ public final class BabyInterruptedRunStore {
         int end = 0;
         while (end < name.length()) {
             char c = name.charAt(end);
-            if (Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == '.') end++;
+            if (Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == '.' || c == '+') end++; // g++, c++
             else break;
         }
         return name.substring(0, end);
