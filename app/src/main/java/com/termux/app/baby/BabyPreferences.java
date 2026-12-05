@@ -10,18 +10,23 @@ import androidx.annotation.Nullable;
 /**
  * Persistent preferences for Termux Baby mode, onboarding state, and beginner guidance.
  *
- * <p>All setters use {@code commit()}, not {@code apply()}: these flags are
- * one-way transitions (mode switch, onboarding done, first action done) and
- * losing one to a process kill right after the write would re-onboard the
- * user or resurrect the previous mode. The file is tiny, so the synchronous
- * write is cheap. This class is also the ONLY access point for the
+ * <p>Setters for one-way transitions (onboarding done, first action done,
+ * settings) use {@code commit()}: losing one to a process kill right after
+ * the write would re-onboard the user. HOT keys written on every tap or
+ * run (live mode, run counts, last results) use {@code apply()} instead:
+ * the in-memory map updates synchronously (so reads stay consistent) and the
+ * disk write happens off the UI thread, so rapid Easy/Pro toggling never
+ * does an fsync on the main thread. This class is also the ONLY access point for the
  * {@code termux_baby_prefs} file — never open it by name elsewhere.
  */
 public final class BabyPreferences {
 
     private static final String PREFS_NAME = "termux_baby_prefs";
 
+    /** LIVE mode: the mode the UI is in right now (written on every switch). */
     private static final String KEY_BABY_MODE_ENABLED = "baby_mode_enabled";
+    /** DEFAULT mode: what the app starts in on a cold start (Settings). */
+    private static final String KEY_DEFAULT_BABY_MODE = "default_baby_mode";
     private static final String KEY_ONBOARDING_COMPLETED = "onboarding_completed";
     private static final String KEY_ONBOARDING_GOAL = "onboarding_goal";
     private static final String KEY_FIRST_ACTION_COMPLETED = "first_action_completed";
@@ -30,6 +35,8 @@ public final class BabyPreferences {
     private static final String KEY_PINNED_IDS = "pinned_ids";
     private static final String KEY_CUSTOM_COMMANDS = "custom_commands";
     private static final String KEY_CUSTOM_COMMANDS_BACKUP = "custom_commands_corrupt_backup";
+    /** Older corrupt copy rotated out of KEY_CUSTOM_COMMANDS_BACKUP, never silently lost. */
+    private static final String KEY_CUSTOM_COMMANDS_BACKUP_OLDER = "custom_commands_corrupt_backup_older";
     /** Last JSON that was written successfully, used when the live copy breaks. */
     private static final String KEY_CUSTOM_COMMANDS_LAST_GOOD = "custom_commands_last_good";
     private static final String KEY_DANGER_CONFIRM_ENABLED = "danger_confirm_enabled";
@@ -64,14 +71,54 @@ public final class BabyPreferences {
         return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    /** Returns true if Baby Mode (Easy Home) is active. Defaults to true for beginners. */
+    /**
+     * Returns true if Baby Mode (Easy Home) is the LIVE mode. This is the
+     * mode of the running UI; the Settings "default" is a separate value
+     * ({@link #isDefaultBabyMode}) that only seeds this one at cold start.
+     */
     public static boolean isBabyMode(@NonNull Context context) {
         return getPrefs(context).getBoolean(KEY_BABY_MODE_ENABLED, true);
     }
 
-    /** Sets whether Baby Mode (Easy Home) is active. */
+    /** Sets the LIVE mode. Hot path (every tab tap / swipe): async write. */
     public static void setBabyMode(@NonNull Context context, boolean enabled) {
-        getPrefs(context).edit().putBoolean(KEY_BABY_MODE_ENABLED, enabled).commit();
+        getPrefs(context).edit().putBoolean(KEY_BABY_MODE_ENABLED, enabled).apply();
+    }
+
+    /**
+     * The mode the app starts in after the process was (re)started. Until
+     * the user picks one in Settings it follows the previously saved live
+     * mode (that was the pre-split behaviour), so upgrading never flips a
+     * user's start screen.
+     */
+    public static boolean isDefaultBabyMode(@NonNull Context context) {
+        SharedPreferences prefs = getPrefs(context);
+        if (prefs.contains(KEY_DEFAULT_BABY_MODE)) {
+            return prefs.getBoolean(KEY_DEFAULT_BABY_MODE, true);
+        }
+        return prefs.getBoolean(KEY_BABY_MODE_ENABLED, true);
+    }
+
+    /**
+     * Saves the Settings "default mode". Deliberately does NOT touch the live
+     * mode: changing the default while using the app must not make the
+     * screen jump; it takes effect at the next cold start.
+     */
+    public static void setDefaultBabyMode(@NonNull Context context, boolean enabled) {
+        getPrefs(context).edit().putBoolean(KEY_DEFAULT_BABY_MODE, enabled).commit();
+    }
+
+    /**
+     * Called once per process start (Application.onCreate): pins the default
+     * (migrating it from the old single key on first run) and seeds the live
+     * mode from it.
+     */
+    public static void applyDefaultModeAtColdStart(@NonNull Context context) {
+        boolean defaultMode = isDefaultBabyMode(context);
+        getPrefs(context).edit()
+            .putBoolean(KEY_DEFAULT_BABY_MODE, defaultMode)
+            .putBoolean(KEY_BABY_MODE_ENABLED, defaultMode)
+            .commit();
     }
 
     /** Returns true if the user has completed or skipped first-run onboarding. */
@@ -201,7 +248,7 @@ public final class BabyPreferences {
     /** Records one more run of the item and returns the new count. */
     public static int incrementRunCount(@NonNull Context context, @NonNull String itemId) {
         int next = getRunCount(context, itemId) + 1;
-        getPrefs(context).edit().putInt(KEY_RUN_COUNT_PREFIX + itemId, next).commit();
+        getPrefs(context).edit().putInt(KEY_RUN_COUNT_PREFIX + itemId, next).apply();
         return next;
     }
 
@@ -230,7 +277,7 @@ public final class BabyPreferences {
             // stale success sentence with the fresh ok/fail mark.
             editor.remove(KEY_LAST_RESULT_PREFIX + itemId);
         }
-        editor.commit();
+        editor.apply();
     }
 
     /** Ordered ids shown on the Easy Home grid (catalog ids and custom ids). */
@@ -319,18 +366,57 @@ public final class BabyPreferences {
     static java.util.List<BabyCustomCommand> salvageCustomCommands(@Nullable String raw) {
         java.util.List<BabyCustomCommand> result = new java.util.ArrayList<>();
         if (raw == null || raw.isEmpty()) return result;
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-            .compile("\\{[^{}]*\\}")
-            .matcher(raw);
-        while (matcher.find()) {
+        for (String objectText : extractJsonObjects(raw)) {
             try {
-                BabyCustomCommand command = commandFromJson(
-                    new org.json.JSONObject(matcher.group()));
+                BabyCustomCommand command = commandFromJson(new org.json.JSONObject(objectText));
                 if (command != null) result.add(command);
             } catch (org.json.JSONException ignored) {
             }
         }
         return result;
+    }
+
+    /**
+     * Returns every COMPLETE top-level {@code {...}} object in {@code raw}.
+     * A small string-aware scanner rather than a regex: braces inside a JSON
+     * string (an {@code awk '{print $1}'} or {@code ${HOME}} command) must
+     * not end the object, and a final object cut off mid-write is dropped.
+     */
+    @NonNull
+    static java.util.List<String> extractJsonObjects(@NonNull String raw) {
+        java.util.List<String> objects = new java.util.ArrayList<>();
+        boolean inString = false;
+        boolean escaped = false;
+        int depth = 0;
+        int start = -1;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                if (depth > 0) inString = true;
+            } else if (c == '{') {
+                if (depth == 0) start = i;
+                depth++;
+            } else if (c == '}') {
+                if (depth > 0) {
+                    depth--;
+                    if (depth == 0 && start >= 0) {
+                        objects.add(raw.substring(start, i + 1));
+                        start = -1;
+                    }
+                }
+            }
+        }
+        return objects;
     }
 
     @Nullable
@@ -347,6 +433,33 @@ public final class BabyPreferences {
         @NonNull Context context,
         @NonNull java.util.List<BabyCustomCommand> commands
     ) {
+        SharedPreferences prefs = getPrefs(context);
+        SharedPreferences.Editor editor = prefs.edit();
+        putCustomCommands(prefs, editor, commands);
+        editor.commit();
+    }
+
+    /**
+     * Stages a custom-command write on {@code editor}. If the live copy is
+     * currently unparseable (a corrupt save nothing could recover), its raw
+     * text is archived first, so writing a new list can never destroy the
+     * only remaining copy of the user's commands.
+     */
+    private static void putCustomCommands(
+        @NonNull SharedPreferences prefs,
+        @NonNull SharedPreferences.Editor editor,
+        @NonNull java.util.List<BabyCustomCommand> commands
+    ) {
+        String live = prefs.getString(KEY_CUSTOM_COMMANDS, null);
+        if (live != null && !live.isEmpty() && parseCustomCommandJson(live) == null) {
+            String backup = prefs.getString(KEY_CUSTOM_COMMANDS_BACKUP, null);
+            if (backup == null) {
+                editor.putString(KEY_CUSTOM_COMMANDS_BACKUP, live);
+            } else if (!backup.equals(live)) {
+                editor.putString(KEY_CUSTOM_COMMANDS_BACKUP_OLDER, backup);
+                editor.putString(KEY_CUSTOM_COMMANDS_BACKUP, live);
+            }
+        }
         org.json.JSONArray array = new org.json.JSONArray();
         for (BabyCustomCommand command : commands) {
             org.json.JSONObject obj = new org.json.JSONObject();
@@ -359,10 +472,8 @@ public final class BabyPreferences {
             array.put(obj);
         }
         String json = array.toString();
-        getPrefs(context).edit()
-            .putString(KEY_CUSTOM_COMMANDS, json)
-            .putString(KEY_CUSTOM_COMMANDS_LAST_GOOD, json)
-            .commit();
+        editor.putString(KEY_CUSTOM_COMMANDS, json);
+        editor.putString(KEY_CUSTOM_COMMANDS_LAST_GOOD, json);
     }
 
     @Nullable
@@ -371,6 +482,25 @@ public final class BabyPreferences {
             if (command.id.equals(id)) return command;
         }
         return null;
+    }
+
+    /**
+     * Deletes a custom command in ONE write: the command itself, its pin and
+     * its per-item learning state (run count, last result), so no keys are
+     * left behind.
+     */
+    public static void removeCustomCommand(@NonNull Context context, @NonNull String id) {
+        java.util.List<BabyCustomCommand> customs = getCustomCommands(context);
+        customs.removeIf(c -> c.id.equals(id));
+        java.util.List<String> pins = getPinnedIds(context);
+        pins.remove(id);
+        SharedPreferences.Editor editor = getPrefs(context).edit();
+        putCustomCommands(getPrefs(context), editor, customs);
+        editor.putString(KEY_PINNED_IDS, android.text.TextUtils.join(",", pins));
+        editor.remove(KEY_RUN_COUNT_PREFIX + id)
+            .remove(KEY_LAST_RESULT_PREFIX + id)
+            .remove(KEY_LAST_RESULT_OK_PREFIX + id);
+        editor.commit();
     }
 
     /** Returns true once ~/.hushlogin has been created successfully. */

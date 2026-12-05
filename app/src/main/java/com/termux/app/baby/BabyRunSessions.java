@@ -5,20 +5,76 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.R;
+
 /** Owns Easy Mode runs across activity instances within the Termux process. */
 public final class BabyRunSessions {
     final BabyCommandExecutor executor = new BabyCommandExecutor();
     final BabyRunSessionRegistry registry = new BabyRunSessionRegistry();
 
+    private final Context appContext;
+
     public BabyRunSessions(@NonNull Context context) {
         Context appContext = context.getApplicationContext();
+        this.appContext = appContext;
+        // Runs get the terminal's environment (TERMUX_* variables etc.).
+        BabyCommandExecutor.attachApplicationContext(appContext);
+        // A marker still set at process start means the previous process
+        // died in the middle of a package command.
+        BabyInterruptedRunStore.recoverAfterProcessDeath(appContext);
         registry.addListener(() -> {
             for (BabyRunSession session : registry.getSessions()) {
-                if (session.isRunning() || session.isCompletionHandled()) continue;
+                if (session.isRunning()) {
+                    if (session.getState() == BabyRunSession.State.RUNNING
+                        && session.hasStarted() && !session.markerBegun) {
+                        session.markerBegun = true;
+                        BabyInterruptedRunStore.begin(appContext, session);
+                    }
+                    continue;
+                }
+                if (session.isCompletionHandled()) continue;
                 session.markCompletionHandled();
+                if (!session.hasStarted()) continue;
+                BabyInterruptedRunStore.end(appContext, session, registry.hasRunning());
                 recordCompletion(appContext, session);
             }
         });
+    }
+
+    /**
+     * The "an install was interrupted, offer to repair" state, or null when
+     * the package system is believed healthy. The UI shows a banner with
+     * {@link #startRepair()} as its action and {@link #dismissRepair()} to
+     * ignore it.
+     */
+    @Nullable
+    public BabyInterruptedRunStore.RepairInfo getPendingRepair() {
+        return BabyInterruptedRunStore.getPendingRepair(appContext);
+    }
+
+    /** The user chose to ignore the repair offer. */
+    public void dismissRepair() {
+        BabyInterruptedRunStore.clearRepair(appContext);
+    }
+
+    /**
+     * Starts the repair command ({@code dpkg --configure -a} + fix-broken)
+     * as a normal tracked run. A successful run clears the pending repair
+     * automatically. Call on the main thread.
+     */
+    @NonNull
+    public BabyRunSession startRepair() {
+        BabyRunSession session = registry.create(
+            appContext.getString(R.string.baby_p1_repair_title),
+            R.drawable.ic_baby_sparkle,
+            BabyInterruptedRunStore.REPAIR_COMMAND,
+            BabyAction.OutputFormat.INSTALL,
+            BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS,
+            null,
+            BabyInterruptedRunStore.REPAIR_SOURCE_ID
+        );
+        session.start(executor);
+        return session;
     }
 
     public BabyRunSessionRegistry getRegistry() {

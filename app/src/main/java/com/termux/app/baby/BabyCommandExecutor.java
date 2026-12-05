@@ -1,5 +1,6 @@
 package com.termux.app.baby;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -17,6 +18,8 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -37,7 +40,18 @@ public final class BabyCommandExecutor {
     public static final int INSTALL_TIMEOUT_SECONDS = 1800;
     /** Agent installs (npm global packages, proot distro downloads) can take many minutes. */
     public static final int AGENT_INSTALL_TIMEOUT_SECONDS = 1800;
-    private static final int MAX_OUTPUT_CHARS = 65536;
+    /** Grace period before SIGKILL for package managers (apt/dpkg/npm/proot). */
+    static final long STOP_GRACE_PACKAGE_MS = 8000;
+    /** Grace period before SIGKILL for everything else. */
+    static final long STOP_GRACE_OTHER_MS = 1500;
+
+    private static final String LOG_TAG = "BabyCommandExecutor";
+    private static final int SIGINT = 2;
+    private static final int SIGTERM = 15;
+    private static final int SIGKILL = 9;
+    /** android.os.Process.sendSignal is a no-op stub on a plain JVM (unit tests). */
+    private static final boolean ON_ANDROID_VM =
+        "Dalvik".equals(System.getProperty("java.vm.name"));
 
     /**
      * Bridge for opening a command directly in the full Pro Terminal session.
@@ -106,10 +120,21 @@ public final class BabyCommandExecutor {
         void onOutputChunk(@NonNull String output);
 
         void onComplete(@NonNull ExecutionResult result);
+
+        /**
+         * The run left the queue: it holds the executor now and its timeout
+         * clock is about to start. Until this fires, a run submitted while
+         * another one was in flight is only WAITING in line.
+         */
+        default void onStarted() {
+        }
     }
 
     /**
      * Handle returned from {@link #executeAsync} allowing safe cancellation.
+     * {@link #cancel()} only raises a flag: it is safe to call from the main
+     * thread and returns immediately. The worker thread notices the flag
+     * within ~50 ms and performs the (slow) graceful teardown itself.
      */
     public static final class ExecutionHandle {
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -122,9 +147,6 @@ public final class BabyCommandExecutor {
 
         void attachProcess(@NonNull Process process) {
             this.process = process;
-            if (cancelled.get()) {
-                destroyProcessTree(process, pidFile);
-            }
         }
 
         public boolean isCancelled() {
@@ -132,22 +154,17 @@ public final class BabyCommandExecutor {
         }
 
         public void cancel() {
-            if (cancelled.compareAndSet(false, true)) {
-                Process p = this.process;
-                if (p != null) {
-                    destroyProcessTree(p, pidFile);
-                }
-            }
+            cancelled.set(true);
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Process-tree teardown. Everything here runs on a worker thread only.
+    // ---------------------------------------------------------------------
+
     /**
-     * Kills a process and its whole descendant tree. Killing only the
-     * {@code sh -c} wrapper leaves children (pkg, npm, node…) alive: they keep
-     * the dpkg/apt lock, so the next install fails, and they keep the output
-     * pipes open, so the reader threads block forever. Descendants are found
-     * by scanning /proc (same-UID children are readable) and SIGKILLed first,
-     * then the wrapper itself is destroyed.
+     * Forceful teardown: SIGKILL the wrapper and every descendant. Prefer
+     * {@link #stopProcessTree}, which tries to let apt/dpkg finish cleanly.
      */
     static void destroyProcessTree(@NonNull Process process) {
         destroyProcessTree(process, null);
@@ -160,7 +177,7 @@ public final class BabyCommandExecutor {
     static void destroyProcessTree(@NonNull Process process, @Nullable File pidFile) {
         try {
             int pid = rootPid(process, pidFile);
-            if (pid > 0) {
+            if (pid > 1 && isProcessRunning(process)) {
                 // Several scan rounds: a child can fork a new process while
                 // the first sweep is running, and a single /proc snapshot
                 // would miss (and leave behind) that late descendant.
@@ -170,7 +187,7 @@ public final class BabyCommandExecutor {
                     for (int descendant : collectDescendantPids(pid)) {
                         if (killed.add(descendant)) {
                             foundNew = true;
-                            sigkill(descendant);
+                            signal(descendant, SIGKILL);
                         }
                     }
                     if (!foundNew) break;
@@ -181,43 +198,125 @@ public final class BabyCommandExecutor {
                         break;
                     }
                 }
-                sigkill(pid);
+                signal(pid, SIGKILL);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable t) {
+            logError("destroyProcessTree failed", t);
         }
         try {
-            process.destroyForcibly();
-        } catch (Exception ignored) {
+            process.destroy(); // API 1; destroyForcibly() is API 26 only
+        } catch (Throwable t) {
+            logError("process.destroy failed", t);
         }
         // Briefly wait for the root to actually die: destroy() alone is
         // only a signal, and an unreaped root lingers as a zombie still
         // holding the output pipes.
         long deadlineMs = System.currentTimeMillis() + 300;
-        while (System.currentTimeMillis() < deadlineMs) {
+        while (System.currentTimeMillis() < deadlineMs && isProcessRunning(process)) {
             try {
-                process.exitValue();
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 break;
-            } catch (IllegalThreadStateException stillRunning) {
-                try {
-                    Thread.sleep(20);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
             }
         }
     }
 
     /**
-     * Pid of the shell we started. The public {@code pid()} method is tried
-     * first (no hidden API). The private field is the older Android path.
-     * The pid file covers devices that block both.
+     * Graceful teardown: SIGINT (what Ctrl+C sends) to the wrapper and all
+     * descendants, then SIGTERM, then SIGKILL, waiting up to {@code graceMs}
+     * in total. apt and dpkg handle SIGINT/SIGTERM by finishing the current
+     * step, so a stopped install is far less likely to leave a half-configured
+     * package or a held lock than an immediate SIGKILL.
+     */
+    static void stopProcessTree(@NonNull Process process, @Nullable File pidFile, long graceMs) {
+        try {
+            if (graceMs > 0 && isProcessRunning(process)) {
+                int root = rootPid(process, pidFile);
+                if (root > 1) {
+                    java.util.List<Integer> signaled = signalTree(root, SIGINT);
+                    if (awaitGone(process, signaled, graceMs / 2)) return;
+                    signaled = signalTree(root, SIGTERM);
+                    if (awaitGone(process, signaled, graceMs / 2)) return;
+                }
+            }
+        } catch (Throwable t) {
+            logError("stopProcessTree grace phase failed", t);
+        }
+        destroyProcessTree(process, pidFile);
+    }
+
+    /** Signals root plus every current descendant; returns all pids signaled. */
+    @NonNull
+    private static java.util.List<Integer> signalTree(int root, int signal) {
+        java.util.List<Integer> pids = new ArrayList<>(collectDescendantPids(root));
+        pids.add(root);
+        for (int pid : pids) {
+            signal(pid, signal);
+        }
+        return pids;
+    }
+
+    private static boolean awaitGone(
+        @NonNull Process process, @NonNull java.util.List<Integer> pids, long waitMs
+    ) {
+        long deadline = System.currentTimeMillis() + Math.max(0, waitMs);
+        while (true) {
+            boolean allGone = !isProcessRunning(process);
+            if (allGone) {
+                for (int pid : pids) {
+                    if (isPidAlive(pid)) {
+                        allGone = false;
+                        break;
+                    }
+                }
+            }
+            if (allGone) return true;
+            if (System.currentTimeMillis() >= deadline) return false;
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    /** False once the process has been reaped (exitValue succeeds). */
+    static boolean isProcessRunning(@NonNull Process process) {
+        try {
+            process.exitValue();
+            return false;
+        } catch (IllegalThreadStateException stillRunning) {
+            return true;
+        }
+    }
+
+    /** True while /proc/pid/stat exists and the process is not a zombie. */
+    static boolean isPidAlive(int pid) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+            new FileInputStream(new File("/proc/" + pid + "/stat")), StandardCharsets.UTF_8))) {
+            String stat = reader.readLine();
+            if (stat == null) return false;
+            int closeParen = stat.lastIndexOf(')');
+            if (closeParen < 0 || closeParen + 2 >= stat.length()) return false;
+            char state = stat.charAt(closeParen + 2);
+            return state != 'Z' && state != 'X';
+        } catch (Throwable gone) {
+            return false;
+        }
+    }
+
+    /**
+     * Pid of the shell we started. The {@link Process} itself is trusted
+     * first (the pid file lives in a predictable location and the command can
+     * overwrite it); the file is the fallback for devices that hide the pid.
      */
     static int rootPid(@NonNull Process process, @Nullable File pidFile) {
-        int fromFile = readPidFile(pidFile);
-        if (fromFile > 1) return fromFile;
         int fromApi = pidOf(process);
-        return fromApi > 1 ? fromApi : -1;
+        if (fromApi > 1) return fromApi;
+        int fromFile = readPidFile(pidFile);
+        return fromFile > 1 ? fromFile : -1;
     }
 
     static int readPidFile(@Nullable File pidFile) {
@@ -229,42 +328,64 @@ public final class BabyCommandExecutor {
             if (line == null) return -1;
             int pid = Integer.parseInt(line.trim());
             return pid > 1 ? pid : -1;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return -1;
         }
     }
 
     private static int pidOf(@NonNull Process process) {
         try {
-            Method pidMethod = process.getClass().getMethod("pid");
+            // Declared on java.lang.Process itself (API 26+ / JDK 9+); looking
+            // it up there avoids IllegalAccess on a non-public subclass.
+            Method pidMethod = Process.class.getMethod("pid");
             Object value = pidMethod.invoke(process);
             if (value instanceof Number) {
                 long pid = ((Number) value).longValue();
                 if (pid > 1 && pid <= Integer.MAX_VALUE) return (int) pid;
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
+            // NoSuchMethodException below API 26 is expected.
         }
         try {
             java.lang.reflect.Field pidField = process.getClass().getDeclaredField("pid");
             pidField.setAccessible(true);
             int pid = pidField.getInt(process);
             if (pid > 1) return pid;
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
+            // Hidden-API restrictions: fall back to the pid file.
         }
         return -1;
     }
 
-    /** SIGKILL one pid. {@code kill} covers JVM tests where the Android call is a stub. */
-    private static void sigkill(int pid) {
+    /** Sends one signal to one pid. Never throws. */
+    private static void signal(int pid, int signal) {
         if (pid <= 1) return;
         try {
-            android.os.Process.sendSignal(pid, 9);
+            android.os.Process.sendSignal(pid, signal);
         } catch (Throwable ignored) {
+            // Stub on a plain JVM; handled below.
         }
+        if (!ON_ANDROID_VM) {
+            // JVM unit tests: the Android call above is not a real syscall.
+            try {
+                Process killer = new ProcessBuilder(
+                    "kill", "-" + signal, Integer.toString(pid)).start();
+                closeQuietly(killer.getOutputStream());
+                long deadline = System.currentTimeMillis() + 1000;
+                while (isProcessRunning(killer) && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(10);
+                }
+                if (isProcessRunning(killer)) killer.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void logError(@NonNull String message, @Nullable Throwable t) {
         try {
-            Process killer = new ProcessBuilder("kill", "-9", Integer.toString(pid)).start();
-            killer.waitFor(1, TimeUnit.SECONDS);
-        } catch (Exception ignored) {
+            android.util.Log.e(LOG_TAG, message, t);
+        } catch (Throwable ignored) {
+            // android.util.Log may be unavailable in plain JVM tests.
         }
     }
 
@@ -294,8 +415,14 @@ public final class BabyCommandExecutor {
                 // After "(comm)": fields[0]=state, fields[1]=ppid.
                 int ppid = Integer.parseInt(fields[1]);
                 int pid = Integer.parseInt(name);
-                childrenByParent.computeIfAbsent(ppid, k -> new ArrayList<>()).add(pid);
-            } catch (Exception ignored) {
+                // Not computeIfAbsent: Map default methods are API 24.
+                java.util.List<Integer> siblings = childrenByParent.get(ppid);
+                if (siblings == null) {
+                    siblings = new ArrayList<>();
+                    childrenByParent.put(ppid, siblings);
+                }
+                siblings.add(pid);
+            } catch (Throwable ignored) {
                 // Unreadable or already gone — skip.
             }
         }
@@ -313,18 +440,42 @@ public final class BabyCommandExecutor {
         return descendants;
     }
 
-    private final ExecutorService executor;
-    private final Handler mainHandler;
-    private final File prefixDir;
-    private final File homeDir;
+    // ---------------------------------------------------------------------
+    // Serialization gate (shared by every executor on the same $PREFIX)
+    // ---------------------------------------------------------------------
 
     /**
      * Serializes executions: package operations (pkg/dpkg/npm) corrupt or
      * lock each other out when two trees run at once, so Baby runs execute
-     * strictly one at a time, in submission order. A queued run's timeout
-     * clock only starts once it actually begins.
+     * strictly one at a time, in submission order. The gate is shared per
+     * prefix directory, so a second executor instance (for example the
+     * onboarding one) queues behind the app's runs instead of racing them.
      */
-    private final ReentrantLock executionLock = new ReentrantLock(true);
+    private static final class Gate {
+        final ReentrantLock lock = new ReentrantLock(true);
+        /** Runs submitted through executeAsync and not yet finished. */
+        final AtomicInteger pending = new AtomicInteger();
+    }
+
+    private static final ConcurrentHashMap<String, Gate> GATES = new ConcurrentHashMap<>();
+
+    @Nullable
+    private static volatile Context appContext;
+
+    /**
+     * Gives the executor an application context so runs get the same
+     * environment variables as the terminal ({@code TermuxShellEnvironment}).
+     * Optional: without it the executor builds a minimal environment itself.
+     */
+    static void attachApplicationContext(@Nullable Context context) {
+        appContext = context != null ? context.getApplicationContext() : null;
+    }
+
+    private final ExecutorService executor;
+    private final Handler mainHandler;
+    private final File prefixDir;
+    private final File homeDir;
+    private final Gate gate;
 
     public BabyCommandExecutor() {
         this(
@@ -348,6 +499,24 @@ public final class BabyCommandExecutor {
         this.mainHandler = mainHandler;
         this.prefixDir = prefixDir;
         this.homeDir = homeDir;
+        String key = prefixDir.getAbsolutePath();
+        Gate existing = GATES.get(key);
+        if (existing == null) {
+            Gate created = new Gate();
+            existing = GATES.putIfAbsent(key, created);
+            if (existing == null) existing = created;
+        }
+        this.gate = existing;
+    }
+
+    /** Number of runs submitted and not yet finished (running + waiting). */
+    public int getPendingRunCount() {
+        return gate.pending.get();
+    }
+
+    /** True when a run submitted now would have to wait for another one. */
+    public boolean isBusy() {
+        return gate.pending.get() > 0 || gate.lock.isLocked();
     }
 
     /**
@@ -375,7 +544,9 @@ public final class BabyCommandExecutor {
     }
 
     /**
-     * Runs a shell command asynchronously with the given timeout.
+     * Runs a shell command asynchronously with the given timeout. The
+     * callback's {@code onComplete} is ALWAYS delivered exactly once, even if
+     * the worker throws or the executor has been shut down.
      */
     @NonNull
     public ExecutionHandle executeAsync(
@@ -386,12 +557,56 @@ public final class BabyCommandExecutor {
         final ExecutionHandle handle = new ExecutionHandle();
         final int effectiveTimeout = timeoutSeconds > 0 ? timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
 
-        executor.execute(() -> {
-            ExecutionResult result = executeBlocking(command, effectiveTimeout, handle, callback);
-            dispatchToMain(() -> callback.onComplete(result));
-        });
+        gate.pending.incrementAndGet();
+        try {
+            executor.execute(() -> {
+                ExecutionResult result;
+                try {
+                    result = executeBlocking(command, effectiveTimeout, handle, callback);
+                } catch (Throwable t) {
+                    logError("executeBlocking failed", t);
+                    result = failedResult(command, t, 0, "", "");
+                } finally {
+                    gate.pending.decrementAndGet();
+                }
+                deliverComplete(callback, result);
+            });
+        } catch (Throwable rejected) {
+            // Executor shut down (or out of threads): never leave the caller
+            // waiting for a completion that cannot come.
+            gate.pending.decrementAndGet();
+            logError("executeAsync rejected", rejected);
+            deliverComplete(callback, failedResult(command, rejected, 0, "", ""));
+        }
 
         return handle;
+    }
+
+    private void deliverComplete(@NonNull Callback callback, @NonNull ExecutionResult result) {
+        dispatchToMain(() -> {
+            try {
+                callback.onComplete(result);
+            } catch (Throwable t) {
+                logError("onComplete listener failed", t);
+            }
+        });
+    }
+
+    @NonNull
+    static ExecutionResult failedResult(
+        @NonNull String command,
+        @NonNull Throwable t,
+        long durationMs,
+        @NonNull String stdout,
+        @NonNull String stderr
+    ) {
+        String detail = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+        String message = "Could not run the command: " + detail;
+        return new ExecutionResult(
+            command, 1, stdout,
+            stderr.isEmpty() ? message : stderr + "\n" + message,
+            false, false, false, durationMs
+        );
     }
 
     /**
@@ -409,7 +624,7 @@ public final class BabyCommandExecutor {
             // Poll for the lock instead of one interruptible wait: a cancel
             // pressed while queued behind a long run (e.g. an install) must
             // take effect promptly, not when the run ahead finishes.
-            while (!executionLock.tryLock(100, TimeUnit.MILLISECONDS)) {
+            while (!gate.lock.tryLock(100, TimeUnit.MILLISECONDS)) {
                 if (handle.isCancelled()) {
                     return new ExecutionResult(
                         command, 130, "", "", false, true, false,
@@ -426,8 +641,11 @@ public final class BabyCommandExecutor {
         }
         try {
             return executeBlockingLocked(command, timeoutSeconds, handle, liveCallback);
+        } catch (Throwable t) {
+            logError("executeBlockingLocked failed", t);
+            return failedResult(command, t, System.currentTimeMillis() - queueStartMs, "", "");
         } finally {
-            executionLock.unlock();
+            gate.lock.unlock();
         }
     }
 
@@ -473,6 +691,18 @@ public final class BabyCommandExecutor {
             }
         }
 
+        // The run now owns the executor: leave the "waiting" state.
+        if (liveCallback != null) {
+            final Callback started = liveCallback;
+            dispatchToMain(() -> {
+                try {
+                    started.onStarted();
+                } catch (Throwable t) {
+                    logError("onStarted listener failed", t);
+                }
+            });
+        }
+
         if (!homeDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             homeDir.mkdirs();
@@ -485,42 +715,41 @@ public final class BabyCommandExecutor {
 
         File pidFile = newPidFile(tmpDir);
         handle.attachPidFile(pidFile);
-        String shellCommand = command;
+        // "exec </dev/null": belt and braces with the closed stdin pipe, so
+        // a prompt (dpkg conffile question, "Ok to proceed?") reads EOF
+        // instead of blocking until the timeout.
+        String shellCommand = "exec </dev/null; " + command;
         if (pidFile != null) {
-            // Record the shell pid before the user command. Cancel can then
-            // find children even when Process hides its pid.
+            // Record the shell pid before the user command. Used only when
+            // the platform hides the Process pid. 2>/dev/null: a full disk
+            // must not put a shell error into the user's result.
             shellCommand = "echo $$ > "
                 + BabyActionCatalog.shellQuote(pidFile.getAbsolutePath())
-                + "; " + command;
+                + " 2>/dev/null; " + shellCommand;
         }
         ProcessBuilder pb = new ProcessBuilder(shellFile.getAbsolutePath(), "-c", shellCommand);
         if (homeDir.exists() && homeDir.isDirectory()) {
             pb.directory(homeDir);
         }
+        configureEnvironment(pb.environment(), binDir, tmpDir);
 
-        Map<String, String> env = pb.environment();
-        env.put("PREFIX", prefixDir.getAbsolutePath());
-        env.put("HOME", homeDir.getAbsolutePath());
-        env.put("TMPDIR", tmpDir.getAbsolutePath());
-        env.put("PATH", binDir.getAbsolutePath() + ":/system/bin:/system/xbin");
-        env.put("LANG", "en_US.UTF-8");
-        env.put("TERM", "xterm-256color");
-
-        StringBuilder stdoutBuilder = new StringBuilder();
-        StringBuilder stderrBuilder = new StringBuilder();
+        BabyOutputBuffer stdoutBuffer = new BabyOutputBuffer();
+        BabyOutputBuffer stderrBuffer = new BabyOutputBuffer();
         OutputDispatcher dispatcher = liveCallback != null ? new OutputDispatcher(liveCallback) : null;
 
         Process process = null;
         try {
             process = pb.start();
             handle.attachProcess(process);
+            // No input will ever come: EOF for anything that reads stdin.
+            closeQuietly(process.getOutputStream());
 
             final Process runningProcess = process;
             Thread stdoutReader = new Thread(() -> readStream(
-                runningProcess.getInputStream(), stdoutBuilder, dispatcher
+                runningProcess.getInputStream(), stdoutBuffer, dispatcher
             ), "baby-cmd-stdout");
             Thread stderrReader = new Thread(() -> readStream(
-                runningProcess.getErrorStream(), stderrBuilder, dispatcher
+                runningProcess.getErrorStream(), stderrBuffer, dispatcher
             ), "baby-cmd-stderr");
             // Daemon: a reader stuck on a pipe a grandchild keeps open must
             // never be able to hold the app (or the test JVM) alive.
@@ -531,44 +760,37 @@ public final class BabyCommandExecutor {
 
             boolean finished = waitForProcess(process, timeoutSeconds, handle);
             if (!finished) {
-                // Cancelled or timed out: kill the whole tree, then reap
-                // the readers with bounded joins.
-                destroyProcessTree(process, pidFile);
+                // Cancelled or timed out: stop the whole tree gently (apt and
+                // dpkg get a chance to finish their step), then reap the
+                // readers with bounded joins.
+                boolean cancelled = handle.isCancelled();
+                long grace = BabyInterruptedRunStore.isPackageCommand(command)
+                    ? STOP_GRACE_PACKAGE_MS : STOP_GRACE_OTHER_MS;
+                stopProcessTree(process, pidFile, grace);
                 joinReaders(process, stdoutReader, stderrReader);
-                if (dispatcher != null) dispatcher.finish();
                 return new ExecutionResult(
                     command,
-                    handle.isCancelled() ? 130 : 124,
-                    snapshot(stdoutBuilder),
-                    snapshot(stderrBuilder),
-                    !handle.isCancelled(),
-                    handle.isCancelled(),
+                    cancelled ? 130 : 124,
+                    snapshot(stdoutBuffer),
+                    snapshot(stderrBuffer),
+                    !cancelled,
+                    cancelled,
                     false,
                     System.currentTimeMillis() - startMs
                 );
             }
 
             joinReaders(process, stdoutReader, stderrReader);
-            if (dispatcher != null) dispatcher.finish();
             int exitCode = process.exitValue();
+            // The process really finished by itself: report what happened,
+            // even if Cancel was tapped at the same instant.
             return new ExecutionResult(
                 command,
                 exitCode,
-                snapshot(stdoutBuilder),
-                snapshot(stderrBuilder),
+                snapshot(stdoutBuffer),
+                snapshot(stderrBuffer),
                 false,
-                handle.isCancelled(),
                 false,
-                System.currentTimeMillis() - startMs
-            );
-        } catch (IOException e) {
-            return new ExecutionResult(
-                command,
-                1,
-                snapshot(stdoutBuilder),
-                e.getMessage() != null ? e.getMessage() : "IO error",
-                false,
-                handle.isCancelled(),
                 false,
                 System.currentTimeMillis() - startMs
             );
@@ -580,18 +802,101 @@ public final class BabyCommandExecutor {
             return new ExecutionResult(
                 command,
                 130,
-                snapshot(stdoutBuilder),
-                snapshot(stderrBuilder),
+                snapshot(stdoutBuffer),
+                snapshot(stderrBuffer),
                 false,
                 true,
                 false,
                 System.currentTimeMillis() - startMs
             );
+        } catch (Throwable t) {
+            // IOException from start() (ENOSPC, EACCES), SecurityException,
+            // LinkageError, OutOfMemoryError…: always a terminal result.
+            logError("command execution failed", t);
+            if (process != null) {
+                destroyProcessTree(process, pidFile);
+            }
+            return failedResult(
+                command, t, System.currentTimeMillis() - startMs,
+                snapshot(stdoutBuffer), snapshot(stderrBuffer));
         } finally {
+            // Always flush-then-finish before the result is posted, on every
+            // path, so no output chunk can arrive after onComplete.
+            if (dispatcher != null) dispatcher.finish();
             if (pidFile != null) {
                 //noinspection ResultOfMethodCallIgnored
                 pidFile.delete();
             }
+        }
+    }
+
+    /**
+     * Environment for Baby runs: the terminal's own environment when
+     * available, plus non-interactive package-manager defaults so a prompt
+     * can never block an install.
+     */
+    private void configureEnvironment(
+        @NonNull Map<String, String> env, @NonNull File binDir, @NonNull File tmpDir
+    ) {
+        Context context = appContext;
+        if (context != null) {
+            try {
+                Map<String, String> termuxEnv =
+                    new com.termux.shared.termux.shell.command.environment
+                        .TermuxShellEnvironment().getEnvironment(context, false);
+                if (termuxEnv != null) {
+                    for (Map.Entry<String, String> entry : termuxEnv.entrySet()) {
+                        if (entry.getKey() != null && entry.getValue() != null) {
+                            env.put(entry.getKey(), entry.getValue());
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                logError("TermuxShellEnvironment unavailable, using minimal environment", t);
+            }
+        }
+        env.put("PREFIX", prefixDir.getAbsolutePath());
+        env.put("HOME", homeDir.getAbsolutePath());
+        env.put("TMPDIR", tmpDir.getAbsolutePath());
+        env.put("PATH", binDir.getAbsolutePath() + ":/system/bin:/system/xbin");
+        env.put("LANG", "en_US.UTF-8");
+        // No terminal is attached: "dumb" keeps progress bars and colour
+        // codes out of the captured log.
+        env.put("TERM", "dumb");
+        File termuxExec = new File(new File(prefixDir, "lib"), "libtermux-exec.so");
+        if (termuxExec.isFile()) {
+            // Makes #!/usr/bin/env and #!/bin/sh shebangs resolve.
+            env.put("LD_PRELOAD", termuxExec.getAbsolutePath());
+        }
+        // Never block on a question nobody can answer.
+        env.put("DEBIAN_FRONTEND", "noninteractive");
+        env.put("APT_LISTCHANGES_FRONTEND", "none");
+        env.put("npm_config_yes", "true");
+        env.put("npm_config_update_notifier", "false");
+        File aptConf = writeAptConfig(tmpDir);
+        if (aptConf != null) {
+            env.put("APT_CONFIG", aptConf.getAbsolutePath());
+        }
+    }
+
+    /**
+     * dpkg conffile policy: keep the user's modified config files and never
+     * ask. apt reads the APT_CONFIG file first and then its normal
+     * configuration, so this only adds the dpkg options.
+     */
+    @Nullable
+    private static File writeAptConfig(@NonNull File tmpDir) {
+        if (!tmpDir.isDirectory()) return null;
+        File conf = new File(tmpDir, "baby-apt.conf");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(conf)) {
+            out.write((
+                "Dpkg::Options:: \"--force-confdef\";\n"
+                    + "Dpkg::Options:: \"--force-confold\";\n"
+            ).getBytes(StandardCharsets.UTF_8));
+            return conf;
+        } catch (Throwable t) {
+            logError("could not write apt config", t);
+            return null;
         }
     }
 
@@ -624,17 +929,15 @@ public final class BabyCommandExecutor {
 
     /** Thread-safe snapshot: reader threads may still be appending. */
     @NonNull
-    private static String snapshot(@NonNull StringBuilder builder) {
-        synchronized (builder) {
-            return builder.toString().trim();
-        }
+    private static String snapshot(@NonNull BabyOutputBuffer buffer) {
+        return buffer.toString().trim();
     }
 
     private static void closeQuietly(@Nullable java.io.Closeable closeable) {
         if (closeable == null) return;
         try {
             closeable.close();
-        } catch (IOException ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -653,19 +956,33 @@ public final class BabyCommandExecutor {
             this.callback = callback;
         }
 
-        synchronized void offer(char[] buffer, int count) {
-            if (finished) return;
+        void offer(@NonNull String text) {
+            if (text.isEmpty()) return;
             if (mainHandler == null) {
-                callback.onOutputChunk(new String(buffer, 0, count));
+                synchronized (this) {
+                    if (finished) return;
+                }
+                deliver(text);
                 return;
             }
-            int excess = pending.length() + count - MAX_PENDING_CHARS;
-            if (excess > 0) pending.delete(0, excess);
-            pending.append(buffer, 0, count);
-            if (!flushScheduled) {
-                flushScheduled = true;
-                mainHandler.postDelayed(flushPending, FLUSH_DELAY_MS);
+            synchronized (this) {
+                if (finished) return;
+                pending.append(text);
+                int excess = pending.length() - MAX_PENDING_CHARS;
+                if (excess > 0) trimFront(excess);
+                if (!flushScheduled) {
+                    flushScheduled = true;
+                    mainHandler.postDelayed(flushPending, FLUSH_DELAY_MS);
+                }
             }
+        }
+
+        /** Drops old live text at a line boundary (never inside a surrogate pair). */
+        private void trimFront(int excess) {
+            int newline = pending.indexOf("\n", excess);
+            int cut = newline >= 0 ? newline + 1 : excess;
+            if (cut < pending.length() && Character.isLowSurrogate(pending.charAt(cut))) cut++;
+            pending.delete(0, Math.min(cut, pending.length()));
         }
 
         synchronized void finish() {
@@ -687,7 +1004,15 @@ public final class BabyCommandExecutor {
                 pending.setLength(0);
                 flushScheduled = false;
             }
-            callback.onOutputChunk(BabyOutputFormatter.stripAnsi(batch));
+            deliver(batch);
+        }
+
+        private void deliver(@NonNull String text) {
+            try {
+                callback.onOutputChunk(text);
+            } catch (Throwable t) {
+                logError("onOutputChunk listener failed", t);
+            }
         }
     }
 
@@ -701,46 +1026,54 @@ public final class BabyCommandExecutor {
     ) throws InterruptedException {
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         while (true) {
-            try {
-                process.exitValue();
+            if (!isProcessRunning(process)) {
                 return true;
-            } catch (IllegalThreadStateException stillRunning) {
-                if (handle.isCancelled()) {
-                    return false;
-                }
-                if (System.nanoTime() >= deadlineNanos) {
-                    return false;
-                }
-                Thread.sleep(50);
             }
+            if (handle.isCancelled()) {
+                return false;
+            }
+            if (System.nanoTime() >= deadlineNanos) {
+                return false;
+            }
+            Thread.sleep(50);
         }
     }
 
+    /**
+     * Reads one stream to EOF: ANSI is stripped as the bytes arrive (escape
+     * sequences split across reads are handled), then the clean text goes
+     * to the bounded head+tail buffer and to the live-output dispatcher.
+     */
     private void readStream(
         @NonNull java.io.InputStream stream,
-        @NonNull StringBuilder out,
+        @NonNull BabyOutputBuffer out,
         @Nullable OutputDispatcher dispatcher
     ) {
+        BabyAnsiStreamFilter filter = new BabyAnsiStreamFilter();
         try (BufferedReader reader = new BufferedReader(
             new InputStreamReader(stream, StandardCharsets.UTF_8)
         )) {
             char[] buffer = new char[4096];
             int count;
             while ((count = reader.read(buffer)) != -1) {
-                synchronized (out) {
-                    int remaining = MAX_OUTPUT_CHARS - out.length();
-                    if (remaining > 0) out.append(buffer, 0, Math.min(remaining, count));
-                }
-                if (dispatcher != null) dispatcher.offer(buffer, count);
+                String text = filter.filter(buffer, 0, count);
+                if (text.isEmpty()) continue;
+                out.append(text);
+                if (dispatcher != null) dispatcher.offer(text);
             }
         } catch (IOException ignored) {
             // Stream closed on process termination/cancellation.
+        } catch (Throwable t) {
+            logError("output reader failed", t);
         }
     }
 
     private void dispatchToMain(@NonNull Runnable runnable) {
         if (mainHandler != null) {
-            mainHandler.post(runnable);
+            if (!mainHandler.post(runnable)) {
+                // Looper is quitting: still deliver, never drop a completion.
+                runnable.run();
+            }
         } else {
             runnable.run();
         }

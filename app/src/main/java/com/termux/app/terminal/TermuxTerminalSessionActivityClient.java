@@ -374,6 +374,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     /** Runs a command as the process of a new PTY. Existing PTY input is untouched. */
     public void addCommandSession(String shell, String command, String workingDirectory) {
+        // A non-login "sh -c" never sources the login script that sets
+        // LD_PRELOAD, so "#!/usr/bin/env" shebangs of npm-installed CLIs and
+        // user scripts fail. Preload termux-exec the same way login does.
+        File termuxExec = new File(TermuxConstants.TERMUX_PREFIX_DIR, "lib/libtermux-exec.so");
+        if (termuxExec.isFile()) {
+            command = "[ -n \"$LD_PRELOAD\" ] || export LD_PRELOAD="
+                + com.termux.app.baby.BabyActionCatalog.shellQuote(termuxExec.getAbsolutePath())
+                + "; " + command;
+        }
         addNewSession(shell, new String[]{"-c", command}, workingDirectory, false,
             mActivity.getString(R.string.baby_session_bar_command));
     }
@@ -383,6 +392,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         TermuxService service = mActivity.getTermuxService();
         if (service == null) return;
 
+        // Finished "Open in Pro" / agent sessions are kept so the user can
+        // read their output, but they must not pile up until the limit
+        // blocks the next command: recycle the oldest finished one.
+        if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
+            reclaimOldestFinishedCommandSession(service);
+        }
         if (service.getTermuxSessionsSize() >= MAX_SESSIONS) {
             new AlertDialog.Builder(mActivity).setTitle(R.string.title_max_terminals_reached)
                 .setMessage(R.string.msg_max_terminals_reached)
@@ -397,6 +412,26 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         setCurrentSession(newSession.getTerminalSession());
         mActivity.getDrawer().closeDrawers();
+    }
+
+    /**
+     * Removes the oldest command session that has already exited (kept via
+     * retain-transcript-on-exit). Never touches a running session.
+     */
+    private void reclaimOldestFinishedCommandSession(@NonNull TermuxService service) {
+        try {
+            for (TermuxSession candidate : new java.util.ArrayList<>(service.getTermuxSessions())) {
+                TerminalSession terminal = candidate.getTerminalSession();
+                if (terminal != null && candidate.shouldRetainTranscriptOnExit()
+                    && !terminal.isRunning()) {
+                    service.removeTermuxSession(terminal);
+                    termuxSessionListNotifyUpdated();
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not recycle a finished command session", t);
+        }
     }
 
     public void setCurrentStoredSession() {

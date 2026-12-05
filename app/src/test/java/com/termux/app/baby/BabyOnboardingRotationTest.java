@@ -20,13 +20,15 @@ import org.robolectric.shadows.ShadowLooper;
 
 import java.lang.reflect.Field;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
  * The try-it step must survive a turn of the phone: rotation does not
- * rebuild the screen, and a try that was still running is started again
- * if the screen does have to be rebuilt.
+ * rebuild the screen, and a try that was still running when the screen had
+ * to be rebuilt is NOT started again on its own (it may have finished and
+ * been counted already); the user just taps Run again.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -46,24 +48,42 @@ public class BabyOnboardingRotationTest {
     }
 
     @Test
-    public void inProgressTryIsStartedAgainAfterTheScreenIsRebuilt() throws Exception {
+    public void inFlightTryIsNeitherSavedNorRestartedAfterTheScreenIsRebuilt() throws Exception {
         ActivityController<BabyOnboardingActivity> first =
             Robolectric.buildActivity(BabyOnboardingActivity.class).setup();
-        BabyOnboardingTryState running = tryState(first.get());
-        running.running = true;
+        tryState(first.get()).running = true;
         Bundle saved = new Bundle();
         first.saveInstanceState(saved);
-        assertTrue(saved.getBoolean("state_try_running"));
+        assertFalse(saved.containsKey("state_try_running"));
         first.pause().stop().destroy();
 
         ActivityController<BabyOnboardingActivity> second =
             Robolectric.buildActivity(BabyOnboardingActivity.class).setup(saved);
         ShadowLooper.idleMainLooper();
         BabyOnboardingTryState restored = tryState(second.get());
-        // There is no shell in this test, so the resumed try reports that
-        // the environment is still preparing instead of forgetting the run.
-        assertTrue(restored.notReady);
         assertFalse(restored.running);
+        assertFalse(restored.done);
+        assertFalse(restored.notReady);
+        assertEquals(0, BabyPreferences.getRunCount(second.get(), "recipe_pwd"));
+        second.pause().stop().destroy();
+    }
+
+    @Test
+    public void finishedTryAndItsStagedCreditSurviveARebuild() throws Exception {
+        ActivityController<BabyOnboardingActivity> first =
+            Robolectric.buildActivity(BabyOnboardingActivity.class).setup();
+        BabyOnboardingTryState state = tryState(first.get());
+        state.finishRun("recipe_pwd", "You are here", "/home", true, "You are here");
+        Bundle saved = new Bundle();
+        first.saveInstanceState(saved);
+        first.pause().stop().destroy();
+
+        ActivityController<BabyOnboardingActivity> second =
+            Robolectric.buildActivity(BabyOnboardingActivity.class).setup(saved);
+        BabyOnboardingTryState restored = tryState(second.get());
+        assertTrue(restored.done);
+        assertEquals("recipe_pwd", restored.ranActionId);
+        assertEquals("You are here", restored.pendingCredits.get("recipe_pwd"));
         second.pause().stop().destroy();
     }
 

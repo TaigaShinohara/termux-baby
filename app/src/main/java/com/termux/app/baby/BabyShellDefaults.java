@@ -16,6 +16,8 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Maintains the Termux Baby default shell setup (~/.bashrc + ~/.profile), so a
@@ -108,9 +110,54 @@ public final class BabyShellDefaults {
     private BabyShellDefaults() {
     }
 
-    /** Brings the default shell files in the real Termux $HOME up to date. */
+    /**
+     * Single background thread: file I/O (with an fsync) must never run on
+     * the main thread, and two overlapping passes must not race on the same
+     * temp files. Daemon, so it never keeps the process alive.
+     */
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "baby-shell-defaults");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * Brings the default shell files in the real Termux $HOME up to date.
+     * Returns immediately; the work happens on a background thread. A file
+     * the user deliberately deleted after Baby created it is NOT recreated.
+     */
     public static void ensureDefaultShellFiles() {
-        ensureDefaultShellFiles(TermuxConstants.TERMUX_HOME_DIR);
+        try {
+            IO.execute(() -> {
+                try {
+                    ensureDefaultShellFiles(TermuxConstants.TERMUX_HOME_DIR);
+                } catch (Throwable ignored) {
+                    // Cosmetic setup: never let it take the app down.
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Marker recording that Baby created this file once (see opt-out above). */
+    @NonNull
+    private static File createdMarker(@NonNull File file) {
+        File home = file.getAbsoluteFile().getParentFile();
+        return new File(new File(home, ".termux"), "baby-defaults-" + file.getName() + ".created");
+    }
+
+    private static void recordCreated(@NonNull File file) {
+        File marker = createdMarker(file);
+        try {
+            File dir = marker.getParentFile();
+            if (dir != null && !dir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+            }
+            //noinspection ResultOfMethodCallIgnored
+            marker.createNewFile();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Package-private overload for tests. Returns true if any file was written. */
@@ -138,10 +185,15 @@ public final class BabyShellDefaults {
         @Nullable String legacyMarker
     ) {
         if (!file.exists()) {
+            // Created once before and gone now: the user removed it on
+            // purpose (for example to get rid of the Baby prompt).
+            if (createdMarker(file).exists()) return false;
             List<String> lines = new ArrayList<>();
             addHeader(lines, header);
             lines.addAll(blockWithMarkers(blockLines));
-            return writeAtomically(file, lines);
+            boolean written = writeAtomically(file, lines);
+            if (written) recordCreated(file);
+            return written;
         }
 
         String existing = readSmallFile(file);
@@ -301,7 +353,13 @@ public final class BabyShellDefaults {
             //noinspection ResultOfMethodCallIgnored
             parent.mkdirs();
         }
-        String content = String.join("\n", lines) + "\n";
+        // Not String.join: it is API 26 and minSdk is 21.
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) joined.append('\n');
+            joined.append(lines.get(i));
+        }
+        String content = joined.append('\n').toString();
         // Unique temp name: a fixed one collides when two writers (or a
         // leftover from a crashed run) race on the same file.
         File tmp = new File(parent, dest.getName() + ".baby-tmp-"
@@ -313,6 +371,11 @@ public final class BabyShellDefaults {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
             return false;
+        }
+        // Keep an executable bit the original had (the rename replaces the inode).
+        if (dest.exists() && dest.canExecute()) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.setExecutable(true, true);
         }
         if (!tmp.renameTo(dest)) {
             //noinspection ResultOfMethodCallIgnored

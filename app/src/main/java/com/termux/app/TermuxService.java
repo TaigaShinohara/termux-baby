@@ -104,6 +104,15 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private PowerManager.WakeLock mWakeLock;
     private WifiManager.WifiLock mWifiLock;
 
+    /**
+     * Held only while Baby runs are active (separate from the user-toggled
+     * locks above), so a long install keeps downloading with the screen
+     * off. Timed so a lost release can never pin the CPU awake forever.
+     */
+    private PowerManager.WakeLock mBabyWakeLock;
+    private WifiManager.WifiLock mBabyWifiLock;
+    private static final long BABY_LOCK_TIMEOUT_MS = 45L * 60L * 1000L;
+
     /** If the user has executed the {@link TERMUX_SERVICE#ACTION_STOP_SERVICE} intent. */
     boolean mWantsToStop = false;
 
@@ -113,6 +122,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private boolean babyRunsActive;
     private final BabyRunSessionRegistry.Listener babyRunListener = () -> {
         boolean running = babyRunSessions.getRegistry().hasRunning();
+        if (running) {
+            // Also refreshes the timeout while runs keep coming.
+            acquireBabyLocks();
+        } else {
+            releaseBabyLocks();
+        }
         if (running != babyRunsActive) {
             babyRunsActive = running;
             updateNotification();
@@ -130,6 +145,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mShellManager = TermuxShellManager.getShellManager();
         babyRunSessions = ((TermuxApplication) getApplication()).getBabyRunSessions();
         babyRunsActive = babyRunSessions.getRegistry().hasRunning();
+        if (babyRunsActive) acquireBabyLocks();
         babyRunSessions.getRegistry().addListener(babyRunListener);
 
         runStartForeground();
@@ -186,6 +202,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         babyRunSessions.getRegistry().removeListener(babyRunListener);
         babyRunSessions.cancelRunning();
+        releaseBabyLocks();
         TermuxShellUtils.clearTermuxTMPDIR(true);
 
         actionReleaseWakeLock(false);
@@ -316,6 +333,50 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
 
+
+    /** Partial wake lock + Wi-Fi lock for the duration of Baby runs. Never throws. */
+    @SuppressLint({"WakelockTimeout", "WifiManagerLeak"})
+    private synchronized void acquireBabyLocks() {
+        try {
+            if (mBabyWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    mBabyWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                        TermuxConstants.TERMUX_APP_NAME.toLowerCase() + ":baby-run-wakelock");
+                    mBabyWakeLock.setReferenceCounted(false);
+                }
+            }
+            if (mBabyWakeLock != null) mBabyWakeLock.acquire(BABY_LOCK_TIMEOUT_MS);
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not acquire Baby wake lock", t);
+        }
+        try {
+            if (mBabyWifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    mBabyWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                        TermuxConstants.TERMUX_APP_NAME.toLowerCase() + ":baby-run-wifi");
+                    mBabyWifiLock.setReferenceCounted(false);
+                }
+            }
+            if (mBabyWifiLock != null && !mBabyWifiLock.isHeld()) mBabyWifiLock.acquire();
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not acquire Baby Wi-Fi lock", t);
+        }
+    }
+
+    private synchronized void releaseBabyLocks() {
+        try {
+            if (mBabyWakeLock != null && mBabyWakeLock.isHeld()) mBabyWakeLock.release();
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not release Baby wake lock", t);
+        }
+        try {
+            if (mBabyWifiLock != null && mBabyWifiLock.isHeld()) mBabyWifiLock.release();
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not release Baby Wi-Fi lock", t);
+        }
+    }
 
     /** Process action to acquire Power and Wi-Fi WakeLocks. */
     @SuppressLint({"WakelockTimeout", "BatteryLife"})

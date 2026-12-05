@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Placeholder words shown inside example commands. -->
+    <string name="baby_placeholder_name">名前</string>
+    <string name="baby_placeholder_expr">式</string>
+
+    <!-- Quick Note: draft protection -->
+    <string name="baby_note_discard_title">このメモを破棄しますか？</string>
+    <string name="baby_note_discard_message">書いた内容はまだ保存されていません。</string>
+    <string name="baby_note_discard_confirm">破棄する</string>
+    <string name="baby_note_keep_editing">書き続ける</string>
+    <string name="baby_note_draft_restored">保存していなかったメモを元に戻しました。</string>
+    <string name="baby_note_open_error">このメモを開けませんでした。</string>
+    <string name="baby_note_saving">保存中…</string>
+
+    <!-- Tool installer -->
+    <string name="baby_installer_installing">入れています…</string>
+
+    <!-- Input boxes -->
+    <string name="baby_input_too_long">長すぎます。%1$d 文字までです。</string>
+
+    <!-- Runner: stop confirmation during an install, repair labels -->
+    <string name="baby_p2_stop_install_title">このインストールを止めますか？</string>
+    <string name="baby_p2_stop_install_keep">つづける</string>
+    <string name="baby_p2_repair_update_list">パッケージ一覧を更新</string>
+</resources>

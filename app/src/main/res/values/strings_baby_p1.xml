@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Error categories added by the execution-core hardening -->
+    <string name="baby_p1_error_dpkg_interrupted">An earlier install was stopped half-way, so the package system needs to finish it first. Tap Repair, then try again.</string>
+    <string name="baby_p1_error_lock_held">Another install is still running. Wait a minute, or close other terminal tabs, then try again. If it keeps happening, restart the app.</string>
+    <string name="baby_p1_error_storage_full">Your phone is out of storage space. Free up some space (photos, downloads, unused apps), then try again.</string>
+    <string name="baby_p1_error_killed">Android stopped this task, usually to save battery or memory. Keep the app open on screen while it runs, then try again.</string>
+    <string name="baby_p1_error_package_not_found">That package could not be found. Refresh the package list with \"pkg update\" and try again.</string>
+
+    <!-- Runner states -->
+    <string name="baby_p1_runner_stopping">Stopping safely…</string>
+    <string name="baby_p1_runner_waiting">Waiting in line…</string>
+    <string name="baby_p1_runner_waiting_for">Waiting for \"%1$s\" to finish…</string>
+
+    <!-- Interrupted install / repair offer (for the UI to show) -->
+    <string name="baby_p1_repair_title">Repair installs</string>
+    <string name="baby_p1_repair_banner_cancelled">You stopped an install half-way. Tap Repair to finish cleaning up so the next install works.</string>
+    <string name="baby_p1_repair_banner_timed_out">An install took too long and was stopped. Tap Repair to finish cleaning up so the next install works.</string>
+    <string name="baby_p1_repair_banner_died">The app closed while an install was running. Tap Repair to finish cleaning up so the next install works.</string>
+    <string name="baby_p1_repair_banner_killed">Android stopped an install while it was running. Tap Repair to finish cleaning up so the next install works.</string>
+    <string name="baby_p1_repair_banner_dpkg">The package system was left half-done. Tap Repair to fix it.</string>
+    <string name="baby_p1_repair_action">Repair</string>
+    <string name="baby_p1_repair_dismiss">Not now</string>
+    <string name="baby_p1_stop_install_warning">Stopping now can leave the install half done. You can repair it afterwards.</string>
+</resources>

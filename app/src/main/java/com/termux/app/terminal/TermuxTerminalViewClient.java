@@ -19,6 +19,7 @@ import android.widget.Toast;
 
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxService;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.ShareUtils;
@@ -184,7 +185,15 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public void onSingleTapUp(MotionEvent e) {
-        TerminalEmulator term = mActivity.getCurrentSession().getEmulator();
+        // Defense in depth: the terminal is INVISIBLE and non-focusable while
+        // Baby Home is up, so this should be unreachable; a stray tap must
+        // never open the keyboard onto (or click inside) a hidden shell.
+        if (mActivity.isBabyModeActive()) return;
+
+        TerminalSession currentSession = mActivity.getCurrentSession();
+        if (currentSession == null) return;
+        TerminalEmulator term = currentSession.getEmulator();
+        if (term == null) return;
 
         if (mActivity.getProperties().shouldOpenTerminalTranscriptURLOnClick()) {
             int[] columnAndRow = mActivity.getTerminalView().getColumnAndRow(e, true);
@@ -239,10 +248,20 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     @SuppressLint("RtlHardcoded")
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent e, TerminalSession currentSession) {
+        // A hidden terminal must never consume hardware keys (shortcuts,
+        // Enter-to-close, volume virtual keys) while Baby Home is shown.
+        if (mActivity.isBabyModeActive()) return false;
+        if (currentSession == null) return false;
+
         if (handleVirtualKeys(keyCode, e, true)) return true;
 
         if (keyCode == KeyEvent.KEYCODE_ENTER && !currentSession.isRunning()) {
-            mTermuxTerminalSessionActivityClient.removeFinishedSession(currentSession);
+            // Only remove a session the service still owns: a stale or
+            // already-removed session must not trigger a current-session jump.
+            TermuxService service = mActivity.getTermuxService();
+            if (service != null && service.getIndexOfSession(currentSession) >= 0) {
+                mTermuxTerminalSessionActivityClient.removeFinishedSession(currentSession);
+            }
             return true;
         } else if (!mActivity.getProperties().areHardwareKeyboardShortcutsDisabled() &&
             e.isCtrlPressed() && e.isAltPressed()) {
@@ -290,6 +309,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent e) {
+        if (mActivity.isBabyModeActive()) return false;
+
         // If emulator is not set, like if bootstrap installation failed and user dismissed the error
         // dialog, then just exit the activity, otherwise they will be stuck in a broken state.
         if (keyCode == KeyEvent.KEYCODE_BACK && mActivity.getTerminalView().mEmulator == null) {
@@ -352,13 +373,18 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean onLongPress(MotionEvent event) {
-        return false;
+        // Returning true consumes the long press, so no text-selection
+        // toolbar (Copy/Paste) can start on the hidden terminal.
+        return mActivity.isBabyModeActive();
     }
 
 
 
     @Override
     public boolean onCodePoint(final int codePoint, boolean ctrlDown, TerminalSession session) {
+        // Typed characters (IME, hardware keyboard) never reach a terminal
+        // that is hidden behind Baby Home. Returning true = handled/dropped.
+        if (mActivity.isBabyModeActive()) return true;
         if (mVirtualFnKeyDown) {
             int resultingKeyCode = -1;
             int resultingCodePoint = -1;
@@ -799,9 +825,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     public void doPaste() {
+        if (mActivity.isBabyModeActive()) return;
         TerminalSession session = mActivity.getCurrentSession();
         if (session == null) return;
         if (!session.isRunning()) return;
+        if (session.getEmulator() == null) return;
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
         if (text != null)

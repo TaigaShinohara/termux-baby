@@ -42,6 +42,14 @@ public class TermuxApplication extends Application {
 
         Logger.logDebug("Starting Application");
 
+        // Termux Baby: the Settings "default mode" seeds the live mode once
+        // per process start; the live mode is what the UI follows afterwards.
+        try {
+            com.termux.app.baby.BabyPreferences.applyDefaultModeAtColdStart(context);
+        } catch (RuntimeException e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to apply default Baby mode", e);
+        }
+
         // Set TermuxBootstrap.TERMUX_APP_PACKAGE_MANAGER and TermuxBootstrap.TERMUX_APP_PACKAGE_VARIANT
         TermuxBootstrap.setTermuxPackageManagerAndVariant(BuildConfig.TERMUX_PACKAGE_VARIANT);
 

@@ -51,8 +51,11 @@
         android:background="@drawable/baby_input_bg"
         android:gravity="top|start"
         android:hint="@string/baby_note_hint"
+        android:importantForAutofill="no"
         android:inputType="textMultiLine|textCapSentences"
+        android:overScrollMode="ifContentScrolls"
         android:padding="14dp"
+        android:scrollbars="vertical"
         android:textAppearance="@style/TextAppearance.Baby.Body"
         android:textColorHint="@color/baby_text_secondary" />
 
@@ -61,6 +64,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
+        android:accessibilityLiveRegion="polite"
         android:textAppearance="@style/TextAppearance.Baby.Caption"
         android:textColor="@color/baby_success"
         android:visibility="gone" />
@@ -86,7 +90,9 @@
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="160dp"
-        android:layout_marginTop="8dp">
+        android:layout_marginTop="8dp"
+        android:nestedScrollingEnabled="true"
+        android:overScrollMode="ifContentScrolls">
 
         <LinearLayout
             android:id="@+id/note_recent_container"

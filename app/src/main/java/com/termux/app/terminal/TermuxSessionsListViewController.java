@@ -51,7 +51,8 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
 
         TextView sessionTitleView = sessionRowView.findViewById(R.id.session_title);
 
-        TerminalSession sessionAtRow = getItem(position).getTerminalSession();
+        TermuxSession termuxSessionAtRow = position >= 0 && position < getCount() ? getItem(position) : null;
+        TerminalSession sessionAtRow = termuxSessionAtRow != null ? termuxSessionAtRow.getTerminalSession() : null;
         if (sessionAtRow == null) {
             sessionTitleView.setText("null session");
             return sessionRowView;
@@ -94,14 +95,18 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
 
     @Override
     public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-        TermuxSession clickedSession = getItem(position);
+        TermuxSession clickedSession = position >= 0 && position < getCount() ? getItem(position) : null;
+        // The list can change between the tap and the callback (a session
+        // exited or was closed); never dereference a missing row.
+        if (clickedSession == null || mActivity.getTermuxTerminalSessionClient() == null) return;
         mActivity.getTermuxTerminalSessionClient().setCurrentSession(clickedSession.getTerminalSession());
         mActivity.getDrawer().closeDrawers();
     }
 
     @Override
     public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
-        final TermuxSession selectedSession = getItem(position);
+        final TermuxSession selectedSession = position >= 0 && position < getCount() ? getItem(position) : null;
+        if (selectedSession == null || mActivity.getTermuxTerminalSessionClient() == null) return true;
         mActivity.getTermuxTerminalSessionClient().renameSession(selectedSession.getTerminalSession());
         return true;
     }

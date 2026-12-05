@@ -21,6 +21,9 @@ android {
     compileSdkVersion project.properties.compileSdkVersion.toInteger()
     ndkVersion = System.getenv("JITPACK_NDK_VERSION") ?: project.properties.ndkVersion
     def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""
+    // CI release builds pass a strictly increasing TERMUX_APP_VERSION_CODE; local and
+    // debug builds keep the fixed default below.
+    def appVersionCode = System.getenv("TERMUX_APP_VERSION_CODE") ?: ""
     def apkVersionTag = System.getenv("TERMUX_APK_VERSION_TAG") ?: ""
     def splitAPKsForDebugBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS") ?: "1"
     def splitAPKsForReleaseBuilds = System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "0" // F-Droid does not support split APKs #1904
@@ -49,6 +52,11 @@ android {
         versionCode 118
         versionName "0.118.0"
 
+        if (appVersionCode) {
+            if (!(appVersionCode ==~ /[1-9][0-9]{0,8}/) || appVersionCode.toLong() > 2100000000L)
+                throw new GradleException("TERMUX_APP_VERSION_CODE '" + appVersionCode + "' must be a positive integer up to 2100000000.")
+            versionCode appVersionCode.toInteger()
+        }
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
 
@@ -137,6 +145,7 @@ android {
 
     lint {
         disable 'ProtectedPermissions'
+        lintConfig file('lint.xml')
     }
 
     testOptions {

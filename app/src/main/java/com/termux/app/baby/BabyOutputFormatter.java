@@ -152,7 +152,7 @@ public final class BabyOutputFormatter {
             // a failed run (e.g. ls on a missing folder, a pkg error)
             // must never be summarised as "found items" / "installed".
             // NETWORK keeps its own mapping (failure = offline summary).
-            String preview = extractFirstLines(!stderr.isEmpty() ? stderr : stdout, 2);
+            String preview = extractErrorLines(!stderr.isEmpty() ? stderr : stdout, 2);
             return new ParsedSummary(
                 SummaryKind.FAILED, 0, 0, 0, Collections.emptyList(),
                 null, null, null, preview
@@ -386,6 +386,42 @@ public final class BabyOutputFormatter {
             SummaryKind.GENERIC_OK, 0, 0, 0, Collections.emptyList(),
             null, null, null, preview
         );
+    }
+
+    // Lines that carry the actual failure of apt/dpkg/npm/git/etc.
+    private static final Pattern ERROR_LINE_PATTERN = Pattern.compile(
+        "^(?:(?-i:E)|error|fatal|npm ERR!|ERR!|Err:\\d+|dpkg: error|curl: \\(\\d+\\))[:\\s].*",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    /** Noise that appears first in every apt failure and says nothing useful. */
+    private static boolean isNoiseLine(@NonNull String line) {
+        return line.startsWith("WARNING: apt does not have a stable CLI interface");
+    }
+
+    /**
+     * Preview for a FAILED run. The decisive line of a failure is usually
+     * the LAST error line (apt "E: ...", "npm ERR! ..."), not the first line
+     * of output, so prefer error-looking lines (last ones, in order) and fall
+     * back to the last non-blank lines. The apt CLI warning is dropped.
+     */
+    @Nullable
+    static String extractErrorLines(@NonNull String text, int maxLines) {
+        if (text.isEmpty()) {
+            return null;
+        }
+        List<String> all = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        for (String line : text.split("\\r?\\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || isNoiseLine(trimmed)) continue;
+            all.add(trimmed);
+            if (ERROR_LINE_PATTERN.matcher(trimmed).matches()) errors.add(trimmed);
+        }
+        List<String> source = errors.isEmpty() ? all : errors;
+        if (source.isEmpty()) return null;
+        int from = Math.max(0, source.size() - maxLines);
+        return joinLines(source.subList(from, source.size()));
     }
 
     @Nullable

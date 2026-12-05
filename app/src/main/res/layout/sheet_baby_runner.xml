@@ -60,6 +60,22 @@
             app:tint="@color/baby_text_secondary" />
     </LinearLayout>
 
+    <!-- Everything between the header and the action row scrolls, so on a
+         short or landscape screen the Stop / Close row below stays in reach. -->
+    <ScrollView
+        android:id="@+id/runner_body_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="false"
+        android:nestedScrollingEnabled="true"
+        android:overScrollMode="ifContentScrolls">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
     <!-- The command itself, always visible (learning step 1: see it), with
          tappable part-by-part meanings (step 3: understand the parts). -->
     <LinearLayout
@@ -157,6 +173,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
                 android:layout_weight="1"
+                android:accessibilityLiveRegion="none"
                 android:text="@string/baby_runner_running"
                 android:textAppearance="@style/TextAppearance.Baby.Title" />
         </LinearLayout>
@@ -166,6 +183,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
+            android:accessibilityLiveRegion="none"
             android:textAppearance="@style/TextAppearance.Baby.Body"
             android:visibility="gone" />
 
@@ -195,6 +213,15 @@
         app:icon="@drawable/ic_baby_install"
         app:iconGravity="textStart" />
 
+    <!-- "Not now" for the repair offer (clears it, closes the sheet). -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/runner_repair_dismiss_button"
+        style="@style/Widget.Baby.TextButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/baby_p1_repair_dismiss"
+        android:visibility="gone" />
+
     <!-- Raw output, one tap away (learning step 2: pair the command with
          its real result) but COLLAPSED by default: shown always-visible,
          the raw table drowned the friendly answer and the sheet read as
@@ -214,6 +241,8 @@
 
     <ScrollView
         android:id="@+id/runner_raw_scroll"
+        android:nestedScrollingEnabled="true"
+        android:overScrollMode="ifContentScrolls"
         android:layout_width="match_parent"
         android:layout_height="150dp"
         android:background="@drawable/baby_code_box"
@@ -258,6 +287,8 @@
             app:icon="@drawable/ic_baby_terminal"
             app:iconTint="@color/baby_primary" />
     </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
 
     <!-- Bottom Thumb-Zone Action Row -->
     <LinearLayout

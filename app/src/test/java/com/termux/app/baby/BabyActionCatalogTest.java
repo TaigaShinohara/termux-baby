@@ -139,9 +139,12 @@ public class BabyActionCatalogTest {
     @Test
     public void assessDanger_redirectsOverwrite() {
         java.util.List<String> defaults = BabyActionCatalog.defaultDangerPatterns();
-        assertNotNull(BabyActionCatalog.assessDanger("echo hi > out.txt", defaults));
-        assertNotNull(BabyActionCatalog.assessDanger("echo hi >out.txt", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi > ~/.bashrc", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi >$PREFIX/etc/x", defaults));
         assertNotNull(BabyActionCatalog.assessDanger("cat a >> ~/.bashrc", defaults));
+        // Ordinary files in the home folder are not a warning.
+        assertNull(BabyActionCatalog.assessDanger("echo hi > out.txt", defaults));
+        assertNull(BabyActionCatalog.assessDanger("echo hi >> log.txt", defaults));
         assertNotNull(BabyActionCatalog.assessDanger("dd if=x of=/dev/sda", defaults));
         // /dev/null is the one harmless sink.
         assertNull(BabyActionCatalog.assessDanger("make 2> /dev/null", defaults));
@@ -151,9 +154,10 @@ public class BabyActionCatalogTest {
     @Test
     public void assessDanger_fdRedirectAndVariableIndirection() {
         java.util.List<String> defaults = BabyActionCatalog.defaultDangerPatterns();
-        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2>file", defaults));
-        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2>>file", defaults));
-        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2> file", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2>.file", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2>>~/.file", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("echo hi 2> .file", defaults));
+        assertNull(BabyActionCatalog.assessDanger("echo hi 2> file", defaults));
         assertNull(BabyActionCatalog.assessDanger("make 2>/dev/null", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x=rm; $x -rf ~", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x=/bin/rm; ${x} one.log", defaults));
@@ -164,7 +168,7 @@ public class BabyActionCatalogTest {
         assertNull(BabyActionCatalog.assessDanger(
             "case \"$(uname -m)\" in aarch64) ;; esac", defaults));
         assertNotNull(BabyActionCatalog.assessDanger(
-            "echo hi 2>file", java.util.Collections.emptyList()));
+            "echo hi 2>.file", java.util.Collections.emptyList()));
         assertNull(BabyActionCatalog.assessDanger(
             "x=rm; $x", java.util.Collections.emptyList()));
     }
@@ -198,7 +202,7 @@ public class BabyActionCatalogTest {
         assertNull(BabyActionCatalog.assessDanger(
             "rm one.log", java.util.Collections.emptyList()));
         assertNotNull(BabyActionCatalog.assessDanger(
-            "echo hi > out.txt", java.util.Collections.emptyList()));
+            "echo hi > ~/.bashrc", java.util.Collections.emptyList()));
     }
 
     @Test

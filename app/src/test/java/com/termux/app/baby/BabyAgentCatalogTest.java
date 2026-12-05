@@ -62,7 +62,12 @@ public class BabyAgentCatalogTest {
         assertTrue(cmd.contains("https://hope2333.github.io/repo/Termux/apt/opencode_2.3.2_aarch64.deb"));
         assertTrue(cmd.contains("0f90b68ae3492ea7f1318e34f9d29a516a90c8d6a60a95c321e32b4fd226cedf"));
         assertTrue(cmd.contains("sha256sum -c -"));
-        assertTrue(cmd.contains("dpkg -i "));
+        // Installed through the package manager so dependencies resolve; a bare
+        // low-level install can leave every later install failing.
+        assertTrue(cmd.contains("pkg install -y"));
+        assertFalse(cmd.contains("dpkg -i"));
+        assertTrue(cmd.contains("opencode --version"));
+        assertTrue(cmd.contains("trap "));
         assertTrue(cmd.contains("hope2333-mirrorlist"));
         assertTrue(cmd.contains("unlink"));
         assertFalse(cmd.contains("trusted=yes"));

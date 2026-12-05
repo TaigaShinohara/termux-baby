@@ -58,8 +58,21 @@ public final class BabyErrorTranslator {
         TIMEOUT,
         CANCELLED,
         BOOTSTRAP_NOT_READY,
+        /** apt/dpkg was stopped half-way; run {@link #REPAIR_COMMAND} to finish it. */
+        DPKG_INTERRUPTED,
+        /** Another package install holds the dpkg/apt lock. Wait, then retry. */
+        LOCK_HELD,
+        /** The phone's storage is full ("No space left on device"). */
+        STORAGE_FULL,
+        /** The system ended the command (exit 137/143: low memory, phantom-process limit). */
+        KILLED_BY_SYSTEM,
+        /** {@code Unable to locate package}: package lists are stale or the name is wrong. */
+        PACKAGE_NOT_FOUND,
         UNKNOWN
     }
+
+    /** One-tap fix for {@link ErrorCategory#DPKG_INTERRUPTED}. */
+    public static final String REPAIR_COMMAND = BabyInterruptedRunStore.REPAIR_COMMAND;
 
     /**
      * Pure-Java classification result.
@@ -71,15 +84,36 @@ public final class BabyErrorTranslator {
         public final String missingCommand;
         @Nullable
         public final String suggestedPackage;
+        /**
+         * Shell command that fixes the problem (offer it as a 1-tap
+         * recovery), or null. Set for {@link ErrorCategory#DPKG_INTERRUPTED}
+         * and {@link ErrorCategory#PACKAGE_NOT_FOUND}.
+         */
+        @Nullable
+        public final String repairCommand;
 
         public TranslatedError(
             @NonNull ErrorCategory category,
             @Nullable String missingCommand,
             @Nullable String suggestedPackage
         ) {
+            this(category, missingCommand, suggestedPackage, null);
+        }
+
+        public TranslatedError(
+            @NonNull ErrorCategory category,
+            @Nullable String missingCommand,
+            @Nullable String suggestedPackage,
+            @Nullable String repairCommand
+        ) {
             this.category = category;
             this.missingCommand = missingCommand;
             this.suggestedPackage = suggestedPackage;
+            this.repairCommand = repairCommand;
+        }
+
+        public boolean hasRepairAction() {
+            return repairCommand != null && !repairCommand.isEmpty();
         }
 
         public boolean hasInstallAction() {
@@ -124,6 +158,30 @@ public final class BabyErrorTranslator {
         );
         String lower = combined.toLowerCase(Locale.US);
 
+        // 0. Package-manager states with unambiguous wording. Checked first:
+        // the decisive line of a long install is its LAST line, and these
+        // phrases are never produced by ordinary program output.
+        if (lower.contains("dpkg was interrupted")
+            || lower.contains("dpkg --configure -a")) {
+            return new TranslatedError(
+                ErrorCategory.DPKG_INTERRUPTED, null, null, REPAIR_COMMAND);
+        }
+        if (lower.contains("could not get lock")
+            || lower.contains("unable to acquire the dpkg frontend lock")
+            || lower.contains("unable to lock the administration directory")
+            || lower.contains("unable to lock directory")
+            || lower.contains("is another process using it")) {
+            return new TranslatedError(ErrorCategory.LOCK_HELD, null, null);
+        }
+        if (lower.contains("no space left on device")
+            || lower.contains("disk quota exceeded")
+            || lower.contains("enospc")
+            || lower.contains("not enough free space")
+            || lower.contains("errno 28")
+            || lower.contains("error=28")) {
+            return new TranslatedError(ErrorCategory.STORAGE_FULL, null, null);
+        }
+
         // 1. Command not found. Deliberately no bare ": not found"
         // substring test: it misfires on ordinary program output. Only
         // the exit code, the phrase "command not found", or the anchored
@@ -167,6 +225,21 @@ public final class BabyErrorTranslator {
             || lower.contains("cannot access")
             || lower.contains("does not exist")) {
             return new TranslatedError(ErrorCategory.FILE_NOT_FOUND, null, null);
+        }
+
+        // 6. Package name unknown: the package lists are stale or the name
+        // is mistyped. (After "not found" checks: "E: Unable to locate
+        // package" is not a missing command.)
+        if (lower.contains("unable to locate package")
+            || lower.contains("has no installation candidate")) {
+            return new TranslatedError(ErrorCategory.PACKAGE_NOT_FOUND, null, null, "pkg update");
+        }
+
+        // 7. Killed by a signal nobody on this side sent (we report our own
+        // stop/timeout as cancelled/timedOut above): low-memory killer or
+        // the Android 12+ phantom-process limit.
+        if (exitCode == 137 || exitCode == 143) {
+            return new TranslatedError(ErrorCategory.KILLED_BY_SYSTEM, null, null);
         }
 
         return new TranslatedError(ErrorCategory.UNKNOWN, null, null);
@@ -228,6 +301,16 @@ public final class BabyErrorTranslator {
                 return context.getString(R.string.baby_error_timeout);
             case BOOTSTRAP_NOT_READY:
                 return context.getString(R.string.baby_home_status_preparing);
+            case DPKG_INTERRUPTED:
+                return context.getString(R.string.baby_p1_error_dpkg_interrupted);
+            case LOCK_HELD:
+                return context.getString(R.string.baby_p1_error_lock_held);
+            case STORAGE_FULL:
+                return context.getString(R.string.baby_p1_error_storage_full);
+            case KILLED_BY_SYSTEM:
+                return context.getString(R.string.baby_p1_error_killed);
+            case PACKAGE_NOT_FOUND:
+                return context.getString(R.string.baby_p1_error_package_not_found);
             case CANCELLED:
             case UNKNOWN:
             default:
