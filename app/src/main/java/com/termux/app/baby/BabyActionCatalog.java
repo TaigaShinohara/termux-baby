@@ -1885,11 +1885,6 @@ public final class BabyActionCatalog {
                         || arg.equals("--exec")) {
                         dashC = true;
                     }
-                    // php -r CODE; node/ruby/perl -p CODE
-                    if (interpreter && (arg.equals("-r") || arg.equals("-p")
-                        || arg.equals("-pe") || arg.equals("-ne"))) {
-                        dashC = true;
-                    }
                     code.append(arg).append(' ');
                 }
                 if (cmd.equals("eval") && (dynamic || args.isEmpty())) return "eval";
@@ -1934,9 +1929,7 @@ public final class BabyActionCatalog {
                 if (DOWNLOADERS.contains(cmd)) sawDownloader = true;
                 // Download first, run it later in the same command line: through a shell or
                 // interpreter (sh f, python f), or by running the file itself (./f, ~/f).
-                else if (downloaded && !piped && !cmd.equals("eval")
-                    && (shellLike || interpreter
-                    || (ci == idx && commandWord.indexOf('/') >= 0))) {
+                else if (downloaded && !piped && (shellLike || interpreter) && !cmd.equals("eval")) {
                     return "download, then " + cmd;
                 }
             }
