@@ -1100,9 +1100,9 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             if (!acceptCardTap(item.id)) return;
             // A run of this card is already going: show it instead of
             // starting a second one.
-            BabyRunSession running = findRunningSessionForSource(item.id);
-            if (running != null) {
-                openRunSession(running);
+            BabyRunSession activeRun = findRunningSessionForSource(item.id);
+            if (activeRun != null) {
+                openRunSession(activeRun);
                 return;
             }
             animateCardPressIfEnabled(card);
