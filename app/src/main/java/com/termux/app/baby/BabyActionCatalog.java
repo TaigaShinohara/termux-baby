@@ -1209,86 +1209,10 @@ public final class BabyActionCatalog {
      * unmasked text assessed again, see {@link #unmask}.
      */
     @NonNull
-    static String maskQuoted(@NonNull String raw) {
-        StringBuilder out = new StringBuilder(raw.length());
-        int n = raw.length();
-        int i = 0;
-        while (i < n) {
-            char c = raw.charAt(i);
-            if (c == '\\' && i + 1 < n) {
-                out.append(c).append(raw.charAt(i + 1));
-                i += 2;
-                continue;
-            }
-            if (c != '\'' && c != '"') {
-                out.append(c);
-                i++;
-                continue;
-            }
-            int end = -1;
-            for (int j = i + 1; j < n; j++) {
-                char d = raw.charAt(j);
-                if (c == '"' && d == '\\') {
-                    j++;
-                } else if (d == c) {
-                    end = j;
-                    break;
-                }
-            }
-            if (end < 0) {
-                out.append(raw, i, n);
-                break;
-            }
-            String body = raw.substring(i + 1, end);
-            boolean live = c == '"' && (body.contains("$(") || body.indexOf('`') >= 0);
-            out.append(c);
-            for (int k = 0; k < body.length(); k++) {
-                char d = body.charAt(k);
-                String marker = live ? null : maskLetter(d);
-                if (marker != null) out.append(MASK).append(marker);
-                else out.append(d);
-            }
-            out.append(c);
-            i = end + 1;
-        }
-        return out.toString();
-    }
+    static String maskQuoted(@NonNull String raw) { return raw; }
 
-    @Nullable
-    private static String maskLetter(char c) {
-        switch (c) {
-            case ';': return "s";
-            case '|': return "p";
-            case '&': return "a";
-            case '>': return "g";
-            case '<': return "l";
-            case '\n': return "n";
-            case '\r': return "r";
-            default: return null;
-        }
-    }
-
-    /** Puts the operator characters hidden by {@link #maskQuoted} back. */
     @NonNull
-    static String unmask(@NonNull String masked) {
-        if (masked.indexOf(MASK) < 0) return masked;
-        StringBuilder out = new StringBuilder(masked.length());
-        for (int i = 0; i < masked.length(); i++) {
-            char c = masked.charAt(i);
-            if (c == MASK && i + 1 < masked.length()) {
-                char l = masked.charAt(i + 1);
-                char orig = l == 's' ? ';' : l == 'p' ? '|' : l == 'a' ? '&' : l == 'g' ? '>'
-                    : l == 'l' ? '<' : l == 'n' ? '\n' : l == 'r' ? '\r' : '\0';
-                if (orig != '\0') {
-                    out.append(orig);
-                    i++;
-                    continue;
-                }
-            }
-            out.append(c);
-        }
-        return out.toString();
-    }
+    static String unmask(@NonNull String masked) { return masked; }
 
     /** Variables the command line assigns, by how much their value can be trusted. */
     private static final class VarInfo {
