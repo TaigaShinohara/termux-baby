@@ -1711,6 +1711,17 @@ public final class BabyActionCatalog {
         return SED_E_COMMAND.matcher(rest).find();
     }
 
+    /** True when the handler text given to {@code trap} holds an expansion or substitution. */
+    static boolean trapHandlerIsDynamic(@NonNull List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            boolean option = arg.equals("--") || (arg.length() > 1 && arg.charAt(0) == '-');
+            if (option) continue;
+            return arg.contains("$") || arg.contains("`");
+        }
+        return false;
+    }
+
     private static boolean isShellLike(@NonNull String cmd) {
         return SHELLS.contains(cmd) || SHELL_LIKE.contains(cmd);
     }
@@ -1897,14 +1908,8 @@ public final class BabyActionCatalog {
                 if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(joinWords(args)).find()) {
                     return cmd + " code";
                 }
-                if (cmd.equals("trap")) {
-                    // trap runs its first argument as shell code when the signal arrives.
-                    for (String arg : args) {
-                        if (arg.equals("--") || (arg.startsWith("-") && arg.length() > 1)) continue;
-                        if (arg.indexOf('$') >= 0 || arg.indexOf('`') >= 0) return "trap";
-                        break;
-                    }
-                }
+                // trap runs its first argument as shell code when the signal arrives.
+                if (cmd.equals("trap") && trapHandlerIsDynamic(args)) return "trap";
                 if (AWKS.contains(cmd)
                     && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
                     return cmd + " runs commands";
