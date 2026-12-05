@@ -92,7 +92,9 @@ public final class BabyInterruptedRunStore {
     /** Options of pkg/apt/apt-get whose value is the next word (e.g. {@code -o X=Y}). */
     private static final java.util.Set<String> OPTIONS_WITH_VALUE = new java.util.HashSet<>(
         java.util.Arrays.asList("-o", "-c", "-t", "-a", "--option", "--config-file",
-            "--target-release", "--host-architecture"));
+            "--target-release", "--host-architecture",
+            // Round 6: the value of npm --prefix X / pnpm -C X / yarn --cwd X is not the verb.
+            "--prefix", "--cwd", "--dir", "-C", "--workspace", "-w", "--filter", "-F"));
 
     /** {@code dpkg} options that install, configure or remove packages. */
     private static final java.util.Set<String> DPKG_OPTIONS = new java.util.HashSet<>(
@@ -124,7 +126,37 @@ public final class BabyInterruptedRunStore {
         java.util.Arrays.asList("npm", "pnpm", "yarn", "bun"));
     /** Build tools that routinely take minutes. */
     private static final java.util.Set<String> BUILD_PROGRAMS = new java.util.HashSet<>(
-        java.util.Arrays.asList("make", "gmake", "cmake", "ninja", "cargo"));
+        java.util.Arrays.asList("make", "gmake", "cmake", "ninja", "cargo", "gradle", "gradlew",
+            "mvn", "mvnw", "bazel", "meson"));
+    /**
+     * Round 6: programs that serve or build a project. Long-running when given one of these
+     * verbs (or none, for the ones that start by themselves).
+     */
+    private static final java.util.Map<String, java.util.Set<String>> LONG_PROGRAM_VERBS =
+        new java.util.HashMap<>();
+    private static final java.util.Set<String> START_BY_THEMSELVES = new java.util.HashSet<>(
+        java.util.Arrays.asList("uvicorn", "gunicorn", "hypercorn", "daphne", "waitress-serve",
+            "vite", "webpack", "parcel", "esbuild", "nodemon", "ts-node", "tsx", "livereload"));
+    static {
+        LONG_PROGRAM_VERBS.put("flask", verbs("run"));
+        LONG_PROGRAM_VERBS.put("go", verbs("build", "run", "test", "install", "get", "mod", "generate"));
+        LONG_PROGRAM_VERBS.put("next", verbs("dev", "build", "start", "export"));
+        LONG_PROGRAM_VERBS.put("nuxt", verbs("dev", "build", "start", "generate"));
+        LONG_PROGRAM_VERBS.put("deno", verbs("run", "task", "serve", "test", "install", "compile",
+            "bundle"));
+        LONG_PROGRAM_VERBS.put("hugo", verbs("server", "serve", "build"));
+        LONG_PROGRAM_VERBS.put("jekyll", verbs("serve", "server", "s", "build", "b"));
+        LONG_PROGRAM_VERBS.put("streamlit", verbs("run"));
+        LONG_PROGRAM_VERBS.put("jupyter", verbs("notebook", "lab", "nbconvert", "server"));
+        LONG_PROGRAM_VERBS.put("django-admin", verbs("runserver"));
+        LONG_PROGRAM_VERBS.put("rails", verbs("server", "s", "new", "db:migrate"));
+        LONG_PROGRAM_VERBS.put("mkdocs", verbs("serve", "build"));
+        LONG_PROGRAM_VERBS.put("php", verbs("-s"));
+    }
+
+    private static java.util.Set<String> verbs(String... words) {
+        return new java.util.HashSet<>(java.util.Arrays.asList(words));
+    }
     /** {@code python -m <module>} servers and notebooks that keep running. */
     private static final java.util.Set<String> LONG_PYTHON_MODULES = new java.util.HashSet<>(
         java.util.Arrays.asList("http.server", "flask", "uvicorn", "gunicorn", "streamlit",
@@ -141,6 +173,9 @@ public final class BabyInterruptedRunStore {
 
     private static final Pattern SEGMENT_SPLIT = Pattern.compile("[;&|\\n(){}`]+");
     private static final Pattern ASSIGNMENT = Pattern.compile("^[a-z_][a-z0-9_]*=.*");
+
+    /** Longer command lines are treated as long-running without being read. */
+    private static final int MAX_CLASSIFIED_LENGTH = 20000;
 
     private BabyInterruptedRunStore() {
     }
@@ -191,6 +226,8 @@ public final class BabyInterruptedRunStore {
      */
     public static boolean isLongRunningCommand(@Nullable String command) {
         if (command == null) return false;
+        // The danger gate asks about very long lines; do not scan a megabyte here (Round 6).
+        if (command.length() > MAX_CLASSIFIED_LENGTH) return true;
         if (isPackageCommand(command)) return true;
         for (String[] words : commandsOf(command)) {
             if (words == null) continue;
@@ -233,6 +270,16 @@ public final class BabyInterruptedRunStore {
         }
         if (program.equals("npx")) return true;
         if (BUILD_PROGRAMS.contains(program)) return true;
+        if (START_BY_THEMSELVES.contains(program)) return true;
+        java.util.Set<String> longVerbs = LONG_PROGRAM_VERBS.get(program);
+        if (longVerbs != null) {
+            if (program.equals("php")) {
+                for (String w : words) if (w.equals("-s")) return true;
+                return false;
+            }
+            String verb = firstVerb(words);
+            return verb != null && longVerbs.contains(verb);
+        }
         if (program.equals("git")) {
             for (int i = 1; i < words.length; i++) {
                 String w = words[i];

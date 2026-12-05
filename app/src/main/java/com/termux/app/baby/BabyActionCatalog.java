@@ -1496,7 +1496,7 @@ public final class BabyActionCatalog {
                 }
                 // Redirection operator, with an optional file-descriptor number before it.
                 String fd = "";
-                if (wStarted && !wQuoted && wv.toString().matches("\\d+")) {
+                if (wStarted && !wQuoted && isDigits(wv)) {
                     fd = wv.toString();
                     wv.setLength(0);
                     wStarted = wLive = wQuoted = wGlob = false;
@@ -1514,7 +1514,7 @@ public final class BabyActionCatalog {
                 out.append(raw, i, j);
                 cur.add(new Word(op, false, false, false, true));
                 i = j;
-                String bare = op.replaceFirst("^\\d+", "");
+                String bare = redirectOp(op);
                 if (bare.equals("<<") || bare.equals("<<-")) {
                     // Here-document: read the delimiter word now, the body at the next newline.
                     int k = i;
@@ -1651,7 +1651,7 @@ public final class BabyActionCatalog {
                 k++; // its target
                 continue;
             }
-            if (w.value.matches("[A-Za-z_][A-Za-z0-9_]*=.*")) continue;
+            if (ASSIGNMENT_WORD.matcher(w.value).matches()) continue;
             return baseName(w.value).toLowerCase(Locale.US);
         }
         return "";
@@ -1755,6 +1755,41 @@ public final class BabyActionCatalog {
     }
 
     // ---------------------------------------------------------------------
+    // Round 6: precompiled patterns for the per-word hot paths (a 20k-character line has
+    // thousands of words; compiling a regex for each one made worst cases slow).
+    // ---------------------------------------------------------------------
+
+    private static final java.util.regex.Pattern WHITESPACE_RUN =
+        java.util.regex.Pattern.compile("\\s+");
+    private static final java.util.regex.Pattern LOWER_NAME =
+        java.util.regex.Pattern.compile("[a-z_][a-z0-9_]*");
+    private static final java.util.regex.Pattern ASSIGNMENT_WORD =
+        java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*\\+?=.*", java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern REDIRECT_WORD =
+        java.util.regex.Pattern.compile("(\\d*|&)(>>?|<<?<?|>&|<&)\\S*");
+    private static final java.util.regex.Pattern BARE_REDIRECT_WORD =
+        java.util.regex.Pattern.compile("(\\d*|&)(>>?|<<?<?|>&|<&)");
+    private static final java.util.regex.Pattern DURATION_WORD =
+        java.util.regex.Pattern.compile("[0-9.]+[smhd]?");
+
+    /** The operator of a redirect word without its leading file-descriptor digits. */
+    @NonNull
+    private static String redirectOp(@NonNull String word) {
+        int i = 0;
+        while (i < word.length() && word.charAt(i) >= '0' && word.charAt(i) <= '9') i++;
+        return i == 0 ? word : word.substring(i);
+    }
+
+    private static boolean isDigits(@NonNull CharSequence v) {
+        if (v.length() == 0) return false;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------------
     // Round 4: allowlist and fail-safe analysis
     // ---------------------------------------------------------------------
 
@@ -1852,7 +1887,7 @@ public final class BabyActionCatalog {
                 rest.add(w);
                 continue;
             }
-            String op = w.value.replaceFirst("^\\d+", "");
+            String op = redirectOp(w.value);
             if (op.equals("<<<") || op.equals("<<") || op.equals("<<-") || op.equals("<")) {
                 if (i + 1 >= words.size()) return null;
                 i++;
@@ -1873,13 +1908,13 @@ public final class BabyActionCatalog {
 
     private static boolean hasInputRedirect(@NonNull List<Word> words) {
         for (Word w : words) {
-            if (w.redirect && w.value.replaceFirst("^\\d+", "").startsWith("<")) return true;
+            if (w.redirect && redirectOp(w.value).startsWith("<")) return true;
         }
         return false;
     }
 
     private static boolean isAssignment(@NonNull Word w) {
-        return !w.redirect && !w.quoted && w.value.matches("[A-Za-z_][A-Za-z0-9_]*=.*");
+        return !w.redirect && !w.quoted && ASSIGNMENT_WORD.matcher(w.value).matches();
     }
 
     private static boolean assignmentAllowed(@NonNull Word w) {
@@ -1899,12 +1934,41 @@ public final class BabyActionCatalog {
         while (i < rest.size() && isAssignment(rest.get(i))) i++;
         while (i < rest.size() && !rest.get(i).live) {
             String v = rest.get(i).value;
-            // `for x in a b`, `case $x in a)`: a word list, not a command.
-            if (v.equals("for") || v.equals("select") || v.equals("case")) return rest.size();
+            // `for x in a b`: a word list, not a command.
+            if (v.equals("for") || v.equals("select")) return rest.size();
+            // `case WORD in PATTERN) command`: the arm's command starts after the first word
+            // that ends with `)` (a pattern such as `aarch64)` or `*)`).
+            if (v.equals("case")) {
+                int open = caseArmOpen(rest, i);
+                if (open < 0) return rest.size();
+                i = open + 1;
+                continue;
+            }
             if (CONTROL_WORDS.contains(v) || (v.endsWith(")") && !rest.get(i).quoted)) i++;
             else break;
         }
         return i;
+    }
+
+    /** Index of the word that closes the first pattern of a {@code case} at {@code at}, or -1. */
+    private static int caseArmOpen(@NonNull List<Word> rest, int at) {
+        // case WORD in PATTERN) ...
+        if (at + 3 >= rest.size() || !rest.get(at + 2).value.equals("in")) return -1;
+        for (int j = at + 3; j < rest.size(); j++) {
+            Word w = rest.get(j);
+            if (!w.quoted && w.value.endsWith(")")) return j;
+        }
+        return -1;
+    }
+
+    /** {@code case x in a)cmd}: the pattern's closing parenthesis is glued to the command. */
+    private static boolean caseArmGlued(@NonNull List<Word> rest, int at) {
+        if (caseArmOpen(rest, at) >= 0) return false;
+        for (int j = at + 3; j < rest.size(); j++) {
+            Word w = rest.get(j);
+            if (!w.quoted && w.value.indexOf(')') >= 0) return true;
+        }
+        return false;
     }
 
     /** One simple command. Redirects are checked, then the command word decides. */
@@ -1988,7 +2052,7 @@ public final class BabyActionCatalog {
                 return true;
             case "cp": case "mv": case "ln": case "install":
                 // Round 5: copying is everyday work; only a protected destination asks.
-                return protectedDestination(name, args) == null;
+                return protectedDestination(name, args, null) == null;
             case "source": case ".":
                 return false;
             case "time": case "nohup": case "nice": case "timeout": case "xargs":
@@ -2056,9 +2120,24 @@ public final class BabyActionCatalog {
         return true;
     }
 
+    /**
+     * True for a "script" that is really standard input: {@code -}, {@code /dev/stdin},
+     * {@code /dev/fd/N}, {@code /proc/self/fd/N}, {@code /proc/PID/fd/N}. The interpreter then
+     * runs whatever is piped or redirected into it, which the app cannot read.
+     */
+    static boolean readsStdin(@NonNull String word) {
+        String t = word.trim().toLowerCase(Locale.US);
+        if (t.equals("-")) return true;
+        if (t.indexOf('/') < 0) return false;
+        t = t.replaceAll("/+", "/").replace("/./", "/");
+        if (t.startsWith("./")) t = t.substring(2);
+        return t.equals("/dev/stdin") || t.startsWith("/dev/fd/")
+            || (t.startsWith("/proc/") && t.contains("/fd/"));
+    }
+
     private static boolean interpreterHasScript(@NonNull List<Word> args) {
         for (Word a : args) {
-            if (a.value.equals("-")) return false;
+            if (readsStdin(a.value)) return false;
             if (!a.value.startsWith("-")) return true;
             if (a.value.equals("-c") || a.value.equals("-e") || a.value.equals("-m")
                 || a.value.equals("-r") || a.value.equals("-p")) {
@@ -2236,7 +2315,7 @@ public final class BabyActionCatalog {
         for (int i = 0; i < args.size(); i++) {
             Word a = args.get(i);
             String v = a.value;
-            if (v.equals("-") || a.redirect) return false;
+            if (readsStdin(v) || a.redirect) return false;
             if (!v.startsWith("-")) return true; // a script file; the rest are its arguments
             boolean code = false;
             if (python) code = v.equals("-c");
@@ -2378,7 +2457,7 @@ public final class BabyActionCatalog {
                 if (!w.redirect && (w.value.equals("{") || w.value.equals("}"))) {
                     return GENERIC_DANGER_LABEL;
                 }
-                if (w.redirect && w.value.replaceFirst("^\\d+", "").equals("<>")) {
+                if (w.redirect && redirectOp(w.value).equals("<>")) {
                     return "1<>";
                 }
             }
@@ -2578,7 +2657,7 @@ public final class BabyActionCatalog {
     private static void addSegment(
         @NonNull List<Segment> out, @NonNull String sep, @NonNull String text) {
         List<String> words = new ArrayList<>();
-        for (String w : text.trim().split("\\s+")) {
+        for (String w : WHITESPACE_RUN.split(text.trim())) {
             if (!w.isEmpty()) words.add(w);
         }
         if (!words.isEmpty()) out.add(new Segment(sep, words));
@@ -2703,7 +2782,7 @@ public final class BabyActionCatalog {
         int eq = token.indexOf('=');
         if (eq <= 0) return null;
         String name = token.substring(0, eq);
-        if (!name.matches("[a-z_][a-z0-9_]*")) return null;
+        if (!LOWER_NAME.matcher(name).matches()) return null;
         return name;
     }
 
@@ -2724,11 +2803,11 @@ public final class BabyActionCatalog {
         if (t.startsWith("$(")) return null;
         if (t.startsWith("${") && t.endsWith("}") && t.length() > 3) {
             String name = t.substring(2, t.length() - 1);
-            return name.matches("[a-z_][a-z0-9_]*") ? name : null;
+            return LOWER_NAME.matcher(name).matches() ? name : null;
         }
         if (t.startsWith("$") && t.length() > 1) {
             String name = t.substring(1);
-            return name.matches("[a-z_][a-z0-9_]*") ? name : null;
+            return LOWER_NAME.matcher(name).matches() ? name : null;
         }
         return null;
     }
@@ -2780,6 +2859,12 @@ public final class BabyActionCatalog {
         // A carriage return is an ordinary character to the shell but looks like a line break or
         // a blank to a reader (and to the lexer below), so it can hide what really runs: ask.
         if (command.indexOf('\r') >= 0) return "unreadable command";
+        // Round 6: NUL and the other C0 control characters (except tab and newline) are not
+        // something a person types; they can only hide what a shell or a reader sees.
+        for (int i = 0; i < command.length(); i++) {
+            char c = command.charAt(i);
+            if (c < 0x20 && c != '\t' && c != '\n') return "unreadable command";
+        }
         String skeleton = templateSkeleton(command);
         // The shipped calculator template (python3 -c with one quoted expression) is vetted.
         if (PYTHON_CALC_SKELETON.equals(skeleton)) return null;
@@ -2873,12 +2958,12 @@ public final class BabyActionCatalog {
 
     /** True for a redirection operator word such as {@code 2>}, {@code >>file}, {@code <}. */
     private static boolean isRedirectWord(@NonNull String w) {
-        return w.matches("(\\d*|&)(>>?|<<?<?|>&|<&)\\S*");
+        return REDIRECT_WORD.matcher(w).matches();
     }
 
     /** A redirection operator with no target attached ({@code >}, {@code 2>>}, {@code <}). */
     private static boolean isBareRedirect(@NonNull String w) {
-        return w.matches("(\\d*|&)(>>?|<<?<?|>&|<&)");
+        return BARE_REDIRECT_WORD.matcher(w).matches();
     }
 
     /**
@@ -2913,7 +2998,7 @@ public final class BabyActionCatalog {
                     break;
                 }
                 if ((arg.startsWith("-") && arg.length() > 1) || assignmentName(arg) != null
-                    || arg.matches("[0-9.]+[smhd]?")) {
+                    || DURATION_WORD.matcher(arg).matches()) {
                     idx++;
                 } else if (isRedirectWord(arg)) {
                     idx += isBareRedirect(arg) ? 2 : 1;
@@ -3286,10 +3371,13 @@ public final class BabyActionCatalog {
             "jdk_java_options", "fcedit", "mailcap", "pythonstartup", "pythonpath", "pythonhome",
             "pythonbreakpoint", "pythoninspect", "pythonexecutable", "node_options", "node_path",
             "node_extra_ca_certs", "lessopen", "lessclose", "lesskey", "pip_index_url",
-            "pip_extra_index_url", "pip_find_links", "pip_config_file"));
+            "pip_extra_index_url", "pip_find_links", "pip_config_file",
+            // Round 6: startup directories, history files and compilers/linkers that run programs.
+            "zdotdir", "histfile", "cc", "cxx", "cpp", "ld", "ar", "as", "rustc_wrapper",
+            "cargo_build_rustc_wrapper"));
     private static final String[] CODE_CARRYING_VAR_PREFIXES = {
         "git_", "ld_", "dyld_", "npm_config_", "bash_func", "lua_init", "perl5", "ruby", "sudo_",
-        "rustc_", "cargo_"};
+        "rustc_", "cargo_", "uv_", "pip_", "yarn_", "pnpm_", "bun_", "deno_"};
 
     private static final java.util.Set<String> STRICT_QUIET = new java.util.HashSet<>(
         Arrays.asList("cp", "mv", "ln", "install", "touch", "mkdir", "rmdir", "tee", "chmod",
@@ -3337,6 +3425,12 @@ public final class BabyActionCatalog {
         boolean fetched;
         /** A {@code cd} went into (or may have gone into) a protected folder. */
         boolean cwdProtected;
+        /** The folder a {@code cd} reached when it is known for certain (absolute), else null. */
+        String cwd;
+        /** A {@code cd ..} climbed out of a folder whose real place is not known. */
+        boolean climbed;
+        /** Literal values of variables assigned earlier on the line (null = not a plain literal). */
+        final Map<String, String> vars = new HashMap<>();
     }
 
     @Nullable
@@ -3361,7 +3455,7 @@ public final class BabyActionCatalog {
 
     /** {@code NAME=...}, also when the value was quoted ({@code EDITOR='x; y'}). */
     private static boolean isAssignmentLike(@NonNull Word w) {
-        return !w.redirect && w.value.matches("(?s)[A-Za-z_][A-Za-z0-9_]*=.*");
+        return !w.redirect && ASSIGNMENT_WORD.matcher(w.value).matches();
     }
 
     @Nullable
@@ -3369,12 +3463,38 @@ public final class BabyActionCatalog {
         int eq = assignment.indexOf('=');
         if (eq <= 0) return null;
         String name = assignment.substring(0, eq).toLowerCase(Locale.US);
+        if (name.endsWith("+")) name = name.substring(0, name.length() - 1); // NAME+=value
         if (!name.matches("[a-z_][a-z0-9_]*")) return null;
+        String value = assignment.substring(eq + 1);
+        if (name.equals("path")) {
+            return pathHasRelativeEntry(value)
+                ? "PATH=... can run code" : null;
+        }
         boolean bad = CODE_CARRYING_VARS.contains(name);
         for (String prefix : CODE_CARRYING_VAR_PREFIXES) {
             if (name.startsWith(prefix)) bad = true;
         }
         return bad ? assignment.substring(0, eq).toUpperCase(Locale.US) + "=... can run code" : null;
+    }
+
+    /**
+     * True when a {@code PATH} value lets the current folder (or any relative folder) hide a
+     * command: an empty entry, {@code .}, {@code ./bin}, {@code bin}. Entries that start with
+     * {@code /}, {@code ~} or a variable ({@code $PATH}, {@code $HOME/bin}) are ordinary.
+     */
+    static boolean pathHasRelativeEntry(@NonNull String value) {
+        if (value.isEmpty()) return true;
+        int start = 0;
+        int n = value.length();
+        for (int i = 0; i <= n; i++) {
+            if (i == n || value.charAt(i) == ':') {
+                if (i == start) return true; // empty entry = current folder
+                char c = value.charAt(start);
+                if (c != '/' && c != '~' && c != '$') return true;
+                start = i + 1;
+            }
+        }
+        return false;
     }
 
     /** One simple command of the line, judged with what the earlier commands did. */
@@ -3384,17 +3504,29 @@ public final class BabyActionCatalog {
         // Redirects: collect what is written, drop the operator words.
         List<Word> rest = new ArrayList<>();
         List<String> redirectWrites = new ArrayList<>();
+        List<String> redirectChecked = new ArrayList<>();
         for (int i = 0; i < words.size(); i++) {
             Word w = words.get(i);
             if (!w.redirect) {
                 rest.add(w);
                 continue;
             }
-            String op = w.value.replaceFirst("^\\d+", "");
+            String op = redirectOp(w.value);
             if (i + 1 >= words.size()) break;
             Word target = words.get(++i);
             boolean writes = op.startsWith(">") || op.startsWith("&>") || op.equals("<>");
-            if (writes && !harmlessRedirectTarget(target.value)) redirectWrites.add(target.value);
+            if (writes && !harmlessRedirectTarget(target.value)) {
+                redirectWrites.add(target.value);
+                if (!op.equals("<>")) redirectChecked.add(target.value); // `1<>` has its own label
+            }
+        }
+        // Round 6: `echo x>>~/.bashrc` (no space before the operator) never reached the check on
+        // spaced redirects; the lexer splits it, so every written target is judged here.
+        for (String t : redirectChecked) {
+            if (isSensitiveWriteTarget(t.toLowerCase(Locale.US))
+                || (!st.cwdProtected && isProtectedPlace(t, st))) {
+                return "> " + t;
+            }
         }
         // Leading assignments and control words.
         int idx = 0;
@@ -3406,8 +3538,22 @@ public final class BabyActionCatalog {
                 idx++;
             }
             if (idx >= rest.size()) break;
+            if (rest.get(idx).value.equals("case") && !rest.get(idx).live && caseArmGlued(rest, idx)) {
+                return GENERIC_DANGER_LABEL; // `a)cmd`: the arm's command cannot be told apart
+            }
             idx += commandStart(rest.subList(idx, rest.size()));
             if (idx == before) break;
+        }
+        // `p=python3; $p -c ...`: remember plain literal values for the commands that follow.
+        if (idx >= rest.size()) {
+            for (Word w : rest) {
+                if (!isAssignmentLike(w)) continue;
+                int eq = w.value.indexOf('=');
+                String varName = w.value.substring(0, eq);
+                boolean append = varName.endsWith("+");
+                if (append) varName = varName.substring(0, varName.length() - 1);
+                st.vars.put(varName, w.live || append ? null : w.value.substring(eq + 1));
+            }
         }
         boolean writesNow = !redirectWrites.isEmpty();
         boolean fetchNow = false;
@@ -3423,6 +3569,8 @@ public final class BabyActionCatalog {
                 if (w.live) break;
                 String nm = baseName(w.value).toLowerCase(Locale.US);
                 if (!STRICT_WRAPPERS.contains(nm)) break;
+                // watch hands its words to `sh -c` every few seconds.
+                if (nm.equals("watch")) return INLINE_CODE_LABEL;
                 java.util.Set<String> valueOptions = WRAPPER_VALUE_OPTIONS.get(nm);
                 idx++;
                 boolean lockfilePending = nm.equals("flock");
@@ -3438,18 +3586,22 @@ public final class BabyActionCatalog {
                         break;
                     } else if (v.startsWith("-") && v.length() > 1) {
                         String lv = v.toLowerCase(Locale.US);
-                        if (nm.equals("env") && (lv.startsWith("-s") || lv.startsWith("--split"))) {
+                        // env -S 'sh -c id', also glued into a cluster: -vS'sh -c id'
+                        if (nm.equals("env") && (lv.matches("(?s)-[a-z0-9]*s.*")
+                            || lv.startsWith("--split"))) {
                             return INLINE_CODE_LABEL;
                         }
-                        if ((nm.equals("flock") || nm.equals("script") || nm.equals("watch"))
-                            && (v.equals("-c") || lv.startsWith("--command"))) {
+                        // flock -c CMD, script -c CMD (also -qc CMD): the command runs through sh -c
+                        if ((nm.equals("flock") || nm.equals("script"))
+                            && ((!v.startsWith("--") && v.indexOf('c') > 0)
+                            || lv.startsWith("--command"))) {
                             return INLINE_CODE_LABEL;
                         }
                         idx++;
                         if (valueOptions != null && valueOptions.contains(v) && idx < rest.size()) {
                             idx++;
                         }
-                    } else if (v.matches("[0-9.]+[smhd]?")) {
+                    } else if (DURATION_WORD.matcher(v).matches()) {
                         idx++;
                     } else if (lockfilePending && !a.live) {
                         lockfilePending = false;
@@ -3471,6 +3623,20 @@ public final class BabyActionCatalog {
                 hasCommand = false;
             }
         }
+        // `$p -c ...` after `p=python3`: judge the value the variable holds. A variable that
+        // holds nothing known (or $EDITOR and friends) must not be handed a code option.
+        if (hasCommand && dynamicCommand && first != null) {
+            String resolved = resolveCommandVariable(first, st);
+            if (resolved != null) {
+                first = new Word(resolved, false, false, false, false);
+                name = baseName(resolved).toLowerCase(Locale.US);
+                dynamicCommand = false;
+            } else {
+                for (Word a : args) {
+                    if (isCodeOption(a.value)) return INLINE_CODE_LABEL;
+                }
+            }
+        }
         // Variables the command carries to the program: export X=..., declare X=..., env X=...
         if (hasCommand && (name.equals("export") || name.equals("declare") || name.equals("typeset")
             || name.equals("local") || name.equals("readonly"))) {
@@ -3482,6 +3648,10 @@ public final class BabyActionCatalog {
         if (hasCommand && !dynamicCommand) {
             String label = codeCarrierLabel(name, args, words);
             if (label != null) return label;
+            if (name.equals("trap")) {
+                String handlerLabel = trapHandlerLabel(args, depth);
+                if (handlerLabel != null) return handlerLabel;
+            }
             if (name.equals("find")) {
                 for (int i = 0; i < args.size(); i++) {
                     String v = args.get(i).value;
@@ -3516,7 +3686,7 @@ public final class BabyActionCatalog {
         // Protected places: through cd, or as the destination of a copy.
         if (st.cwdProtected && createsNow) return PROTECTED_CWD_LABEL;
         if (hasCommand && !dynamicCommand) {
-            String protectedDest = protectedDestination(name, args);
+            String protectedDest = protectedDestination(name, args, st);
             if (protectedDest != null) return name + " writes " + protectedDest;
             if (name.equals("cd") || name.equals("pushd") || name.equals("chdir")) {
                 trackCd(args, st);
@@ -3550,6 +3720,22 @@ public final class BabyActionCatalog {
             && !name.equals("eval") && shellInlineCode(name, args)) {
             return INLINE_CODE_LABEL;
         }
+        if (name.equals("source") || name.equals(".")) {
+            for (Word a : args) {
+                if (readsStdin(a.value)) return INLINE_CODE_LABEL; // . /dev/stdin <<< 'id'
+            }
+        }
+        if (name.startsWith("python") || name.startsWith("pypy")) {
+            for (int i = 0; i + 1 < args.size(); i++) {
+                if (args.get(i).value.equals("-m") && (args.get(i + 1).value.equals("pip")
+                    || args.get(i + 1).value.equals("pip3"))) {
+                    String pip = pipLabel("pip", args, i + 2);
+                    if (pip != null) return pip;
+                }
+            }
+        }
+        String more = moreCarrierLabel(name, args, allWords);
+        if (more != null) return more;
         switch (name) {
             case "git": {
                 String verb = null;
@@ -3640,7 +3826,7 @@ public final class BabyActionCatalog {
                     if (v.toLowerCase(Locale.US).contains("load_extension")) return "sqlite3 " + v;
                 }
                 for (Word w : allWords) {
-                    if (w.redirect && w.value.replaceFirst("^\\d+", "").startsWith("<")) {
+                    if (w.redirect && redirectOp(w.value).startsWith("<")) {
                         return "sqlite3 reads commands";
                     }
                 }
@@ -3674,18 +3860,479 @@ public final class BabyActionCatalog {
         return null;
     }
 
+    /** A live word such as {@code $c} where the interpreter expects an option or a script. */
+    private static boolean liveOptionWord(@NonNull Word a) {
+        return a.live && a.value.startsWith("$") && a.value.indexOf('/') < 0;
+    }
+
+    private static final java.util.Set<String> EDITOR_FAMILY = new java.util.HashSet<>(
+        Arrays.asList("vim", "vi", "nvim", "view", "vimdiff", "ex", "ed", "red", "rvim", "rview",
+            "gvim"));
+    private static final java.util.Set<String> TMUX_RUNS_COMMANDS = new java.util.HashSet<>(
+        Arrays.asList("send-keys", "send", "run-shell", "run", "if-shell", "if", "source-file",
+            "source", "respawn-pane", "respawnp", "respawn-window", "respawnw", "pipe-pane",
+            "pipep", "set-hook", "bind-key", "bind"));
+    private static final java.util.Set<String> TMUX_STARTS_COMMAND = new java.util.HashSet<>(
+        Arrays.asList("new-session", "new", "new-window", "neww", "split-window", "splitw"));
+
+    private static boolean startsWithIgnoreCase(@NonNull String v, @NonNull String prefix) {
+        return v.regionMatches(true, 0, prefix, 0, prefix.length());
+    }
+
+    private static boolean hasInputRedirectWord(@NonNull List<Word> words) {
+        for (Word w : words) {
+            if (w.redirect && redirectOp(w.value).startsWith("<")) return true;
+        }
+        return false;
+    }
+
+    /** The first word that is not an option, or null. */
+    @Nullable
+    private static String firstPositional(@NonNull List<Word> args) {
+        for (Word a : args) {
+            if (!a.value.startsWith("-")) return a.value;
+        }
+        return null;
+    }
+
+    private static boolean anyArgPrefix(@NonNull List<Word> args, @NonNull String... prefixes) {
+        for (Word a : args) {
+            for (String pre : prefixes) {
+                if (a.value.startsWith(pre)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** A package spec that fetches code from somewhere else: a URL, a git repo, a tarball. */
+    private static boolean isRemotePackageSpec(@NonNull String v) {
+        String lv = v.toLowerCase(Locale.US);
+        if (lv.startsWith("-")) return false;
+        if (lv.contains("://") || lv.startsWith("git+") || lv.startsWith("git@")
+            || lv.startsWith("hg+") || lv.startsWith("svn+") || lv.startsWith("bzr+")
+            || lv.startsWith("github:") || lv.startsWith("gitlab:") || lv.startsWith("bitbucket:")
+            || lv.startsWith("gist:")) {
+            return true;
+        }
+        return lv.endsWith(".tgz") || lv.endsWith(".tar.gz") || lv.endsWith(".tar")
+            || lv.endsWith(".whl") && lv.contains("://");
+    }
+
+    /** {@code npm install owner/repo} is a GitHub shorthand. */
+    private static boolean isGithubShorthand(@NonNull String v) {
+        if (v.isEmpty() || v.charAt(0) == '-' || v.charAt(0) == '.' || v.charAt(0) == '/'
+            || v.charAt(0) == '~' || v.charAt(0) == '@') {
+            return false;
+        }
+        int slash = v.indexOf('/');
+        if (slash <= 0 || slash != v.lastIndexOf('/') && v.indexOf('#') < 0) return false;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '.' || c == '-' || c == '/'
+                || c == '#' || c == '=' || c == '~' || c == '^' || c == '@')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** pip / uv pip arguments: where packages come from. */
+    @Nullable
+    private static String pipLabel(@NonNull String name, @NonNull List<Word> args, int from) {
+        String verb = null;
+        for (int i = from; i < args.size(); i++) {
+            String v = args.get(i).value;
+            String lv = v.toLowerCase(Locale.US);
+            if (verb == null && !v.startsWith("-")) {
+                verb = lv;
+                if (verb.equals("config") || verb.equals("cache")) {
+                    for (int j = i + 1; j < args.size(); j++) {
+                        if (args.get(j).value.equals("set") || args.get(j).value.equals("edit")) {
+                            return name + " config";
+                        }
+                    }
+                }
+                continue;
+            }
+            if (lv.equals("-i") || lv.startsWith("--index-url") || lv.startsWith("--extra-index-url")
+                || lv.equals("-f") || lv.startsWith("--find-links") || lv.startsWith("--trusted-host")
+                || lv.startsWith("--index") || lv.startsWith("--default-index")
+                || (lv.startsWith("-i") && lv.length() > 2 && lv.contains("://"))) {
+                return name + " " + v;
+            }
+            if (verb != null && (verb.equals("install") || verb.equals("download")
+                || verb.equals("wheel")) && isRemotePackageSpec(v)) {
+                return name + " installs from " + v;
+            }
+        }
+        return null;
+    }
+
+    /** npm / pnpm / yarn / bun arguments: scripts shells, registries, code from URLs. */
+    @Nullable
+    private static String npmLabel(@NonNull String name, @NonNull List<Word> args) {
+        String verb = null;
+        boolean sawConfig = false;
+        for (int i = 0; i < args.size(); i++) {
+            String v = args.get(i).value;
+            String lv = v.toLowerCase(Locale.US);
+            if (lv.startsWith("--script-shell") || lv.startsWith("--registry")
+                || lv.startsWith("--userconfig") || lv.startsWith("--globalconfig")
+                || lv.startsWith("--onload-script")) {
+                return name + " " + v;
+            }
+            if (v.startsWith("-")) {
+                if (lv.equals("--prefix") || lv.equals("--cwd") || lv.equals("--dir")
+                    || lv.equals("-c") || lv.equals("-w") || lv.equals("--workspace")
+                    || lv.equals("--filter")) {
+                    i++; // option with a value: not the verb
+                }
+                continue;
+            }
+            if (verb == null) {
+                verb = lv;
+                if (verb.equals("set") || verb.equals("set-script")) return name + " " + verb;
+                if (verb.equals("exec") || verb.equals("x") || verb.equals("dlx")
+                    || verb.equals("create") || verb.equals("dlx")) {
+                    return name + " " + verb; // downloads a package and runs it
+                }
+                if (verb.equals("init") && i + 1 < args.size()
+                    && !args.get(i + 1).value.startsWith("-")) {
+                    return name + " init " + args.get(i + 1).value; // npm init <initializer>
+                }
+                continue;
+            }
+            if (verb.equals("config") || verb.equals("c")) {
+                if (lv.equals("set") || lv.equals("edit") || lv.equals("delete")) {
+                    sawConfig = true;
+                }
+                if (sawConfig) return name + " config";
+                continue;
+            }
+            if (verb.equals("install") || verb.equals("i") || verb.equals("add")
+                || verb.equals("ci") || verb.equals("update") || verb.equals("upgrade")
+                || verb.equals("link")) {
+                if (isRemotePackageSpec(v) || isGithubShorthand(v)) {
+                    return name + " installs from " + v;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Round 6: programs with their own way of running code or commands (editor and debugger
+     * options, command strings handed to a runner, scheduled jobs, config files that name a
+     * program). Null = nothing found.
+     */
+    @Nullable
+    private static String moreCarrierLabel(
+        @NonNull String name, @NonNull List<Word> args, @NonNull List<Word> allWords) {
+        if (EDITOR_FAMILY.contains(name) || name.equals("less") || name.equals("more")
+            || name.equals("nano") || name.equals("pico") || name.equals("micro")) {
+            boolean vim = EDITOR_FAMILY.contains(name);
+            for (Word a : args) {
+                String v = a.value;
+                if (v.equals("--")) break;
+                // vim '+!id', less +'!id': a startup command. +10, +/text, +G, +F are fine.
+                if (v.startsWith("+") && v.length() > 1 && !v.matches("\\+(\\d+|/.*|[GF])")) {
+                    return INLINE_CODE_LABEL;
+                }
+                if (vim && (v.matches("(?s)-c.+") || v.equals("-c") || startsWithIgnoreCase(v, "--cmd")
+                    || v.matches("(?s)-[SsuU].*") || v.startsWith("--remote")
+                    || v.matches("-[A-Za-z]*[eE][A-Za-z]*") && hasInputRedirectWord(allWords))) {
+                    return INLINE_CODE_LABEL;
+                }
+                if (name.equals("nano") && (v.equals("-s") || v.startsWith("--speller")
+                    || v.matches("-s.+"))) {
+                    return INLINE_CODE_LABEL;
+                }
+                if (name.equals("less") && (v.matches("-k.*") || v.startsWith("--lesskey"))) {
+                    return INLINE_CODE_LABEL;
+                }
+            }
+            if ((name.equals("ex") || name.equals("ed") || name.equals("red"))
+                && hasInputRedirectWord(allWords)) {
+                return INLINE_CODE_LABEL; // ed -s file <<< '!id'
+            }
+            if (vim && hasInputRedirectWord(allWords)) return INLINE_CODE_LABEL;
+            return null;
+        }
+        switch (name) {
+            case "dc":
+                for (Word w : allWords) if (w.value.indexOf('!') >= 0) return INLINE_CODE_LABEL;
+                return null;
+            case "gdb": case "gdb-multiarch": {
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.equals("-ex") || v.equals("-iex") || v.equals("-x") || v.equals("-ix")
+                        || v.startsWith("--eval-command") || v.startsWith("--init-eval-command")
+                        || v.startsWith("--command") || v.startsWith("--init-command")
+                        || v.startsWith("-command") || v.startsWith("-eval-command")) {
+                        return INLINE_CODE_LABEL;
+                    }
+                }
+                return null;
+            }
+            case "lldb": {
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.equals("-o") || v.equals("-O") || v.equals("-s") || v.equals("-S")
+                        || v.equals("-k") || v.equals("-K") || v.startsWith("--one-line")
+                        || v.startsWith("--source") || v.startsWith("--python-script")
+                        || v.matches("(?s)-[oOsSkK].+")) {
+                        return INLINE_CODE_LABEL;
+                    }
+                }
+                return null;
+            }
+            case "erl": case "erlc": case "escript": case "iex": case "elixir": {
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.equals("-eval") || v.equals("-run") || v.equals("-s") || v.equals("-e")
+                        || v.equals("--eval")) {
+                        return INLINE_CODE_LABEL;
+                    }
+                }
+                return null;
+            }
+            case "tmux": {
+                int i = 0;
+                // Global options: -c runs a shell command; -L/-S/-f/-T take a value.
+                while (i < args.size() && args.get(i).value.startsWith("-")) {
+                    String v = args.get(i).value;
+                    if (v.equals("-c") || v.matches("-[A-Za-z]*c")) return INLINE_CODE_LABEL;
+                    i++;
+                    if (v.equals("-L") || v.equals("-S") || v.equals("-f") || v.equals("-T")) i++;
+                }
+                if (i >= args.size()) return null;
+                String sub = args.get(i).value.toLowerCase(Locale.US);
+                if (TMUX_RUNS_COMMANDS.contains(sub)) return INLINE_CODE_LABEL;
+                if (TMUX_STARTS_COMMAND.contains(sub)) {
+                    String valueOpts = sub.startsWith("new-s") || sub.equals("new") ? "cefFnstxy"
+                        : sub.startsWith("new-w") || sub.equals("neww") ? "cefFnt" : "cefFlpt";
+                    for (int j = i + 1; j < args.size(); j++) {
+                        String v = args.get(j).value;
+                        if (v.startsWith("-") && v.length() > 1) {
+                            if (valueOpts.indexOf(v.charAt(v.length() - 1)) >= 0) j++;
+                            continue;
+                        }
+                        return INLINE_CODE_LABEL; // a command to start in the new window
+                    }
+                }
+                return null;
+            }
+            case "screen": {
+                boolean attach = false;
+                int positional = 0;
+                for (int j = 0; j < args.size(); j++) {
+                    String v = args.get(j).value;
+                    if (v.equals("-X") || v.equals("-c")) return INLINE_CODE_LABEL;
+                    if (v.startsWith("--")) continue;
+                    if (v.startsWith("-") && v.length() > 1) {
+                        String cluster = v.substring(1);
+                        if (cluster.equals("ls") || cluster.equals("list") || cluster.equals("wipe")
+                            || cluster.matches("[A-Za-z]*[rRx][A-Za-z]*")) {
+                            attach = true;
+                        }
+                        if ("StTephs".indexOf(v.charAt(v.length() - 1)) >= 0 && !attach) j++;
+                        continue;
+                    }
+                    positional++;
+                }
+                return !attach && positional > 0 ? INLINE_CODE_LABEL : null;
+            }
+            case "at": case "batch": case "atd":
+                return INLINE_CODE_LABEL; // schedules commands to run later
+            case "crontab": {
+                boolean listOnly = args.size() == 1 && args.get(0).value.equals("-l");
+                return listOnly && !hasInputRedirectWord(allWords) ? null : INLINE_CODE_LABEL;
+            }
+            case "termux-job-scheduler": {
+                for (Word a : args) {
+                    if (a.value.equals("-s") || a.value.startsWith("--script")
+                        || a.value.matches("-s.+")) {
+                        return INLINE_CODE_LABEL;
+                    }
+                }
+                return null;
+            }
+            case "ssh": case "scp": case "sftp": case "rsync": case "sshfs": {
+                for (int j = 0; j < args.size(); j++) {
+                    String v = args.get(j).value;
+                    String lv = v.toLowerCase(Locale.US);
+                    // Only -oKey=value / -o Key=value name an ssh option (not a remote command word).
+                    String opt = lv.startsWith("-o") && lv.length() > 2 ? lv.substring(2) : "";
+                    if (lv.equals("-o") && j + 1 < args.size()) {
+                        opt = args.get(j + 1).value.toLowerCase(Locale.US);
+                    }
+                    if (opt.startsWith("knownhostscommand") || opt.startsWith("proxycommand")
+                        || opt.startsWith("localcommand") || opt.startsWith("remotecommand")
+                        || opt.startsWith("include") || opt.startsWith("match")) {
+                        return name + " " + v;
+                    }
+                    if (!name.equals("rsync") && (v.equals("-F") || v.matches("-F.+"))) {
+                        return name + " " + v; // a config file can name programs
+                    }
+                    if ((name.equals("scp") || name.equals("sftp"))
+                        && (v.equals("-S") || v.matches("-S.+"))) {
+                        return name + " " + v; // -S program
+                    }
+                    if (name.equals("rsync") && (lv.startsWith("--rsh") || lv.startsWith("--rsync-path")
+                        || (!v.startsWith("--") && v.startsWith("-") && v.indexOf('e') > 0))) {
+                        return name + " " + v; // -e 'sh -c id'
+                    }
+                }
+                return null;
+            }
+            case "tar": case "bsdtar": {
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.startsWith("--use-compress-program") || v.startsWith("--to-command")
+                        || v.startsWith("--checkpoint-action") || v.startsWith("--info-script")
+                        || v.startsWith("--new-volume-script") || v.startsWith("--rsh-command")
+                        || v.startsWith("--rmt-command") || v.startsWith("--remote-shell")
+                        || (!v.startsWith("--") && v.startsWith("-") && v.indexOf('I') > 0)
+                        || v.equals("-F")) {
+                        return name + " " + v;
+                    }
+                }
+                return null;
+            }
+            case "sort": {
+                for (Word a : args) {
+                    if (a.value.startsWith("--compress-program")) return "sort " + a.value;
+                }
+                return null;
+            }
+            case "man": case "apropos": case "whatis": {
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.matches("-[PHBM].*") && !v.startsWith("--") && !v.equals("-M")
+                        || v.startsWith("--pager") || v.startsWith("--html")
+                        || v.startsWith("--browser")) {
+                        return "man " + v;
+                    }
+                }
+                return null;
+            }
+            case "aria2c": {
+                for (Word a : args) {
+                    if (a.value.startsWith("--on-")) return "aria2c " + a.value;
+                }
+                return null;
+            }
+            case "wget": {
+                for (Word a : args) {
+                    if (a.value.startsWith("--use-askpass")) return "wget " + a.value;
+                }
+                return null;
+            }
+            case "npx": case "bunx": case "pnpx":
+                return name + " runs a downloaded package";
+            case "pipx": {
+                String v = firstPositional(args);
+                if (v != null && v.equals("run")) return "pipx run";
+                return null;
+            }
+            case "uvx":
+                return "uvx runs a downloaded package";
+            case "uv": {
+                String v = firstPositional(args);
+                if (v != null && v.equals("run")) {
+                    for (Word a : args) {
+                        if (a.value.contains("://")) return "uv run " + a.value;
+                    }
+                }
+                if (v != null && v.equals("tool")) return "uv tool";
+                for (int j = 0; j < args.size(); j++) {
+                    if (args.get(j).value.equals("pip")) return pipLabel("uv pip", args, j + 1);
+                }
+                return null;
+            }
+            case "pip": case "pip3":
+                return pipLabel(name, args, 0);
+            case "npm": case "pnpm": case "yarn": case "bun":
+                return npmLabel(name, args);
+            case "deno": {
+                String v = firstPositional(args);
+                if (v != null && (v.equals("run") || v.equals("install"))) {
+                    for (Word a : args) {
+                        if (a.value.contains("://")) return "deno run " + a.value;
+                    }
+                }
+                return null;
+            }
+            case "git": {
+                String verb = null;
+                for (int j = 0; j < args.size(); j++) {
+                    String v = args.get(j).value;
+                    String lv = v.toLowerCase(Locale.US);
+                    if (verb == null) {
+                        if (v.equals("-C") || v.equals("--git-dir") || v.equals("--work-tree")
+                            || v.equals("--namespace")) {
+                            j++;
+                        } else if (!v.startsWith("-")) {
+                            verb = lv;
+                            if (verb.equals("filter-branch")) return "git filter-branch";
+                        }
+                        continue;
+                    }
+                    if (lv.startsWith("--extcmd") || lv.startsWith("--open-files-in-pager")
+                        || lv.startsWith("--sendmail-cmd") || lv.startsWith("--smtp-server=/")) {
+                        return "git " + v;
+                    }
+                    if ((verb.equals("grep") && (v.equals("-O") || v.matches("-O.+")))
+                        || ((verb.equals("difftool") || verb.equals("mergetool")) && v.equals("-x"))) {
+                        return "git " + verb + " " + v;
+                    }
+                    if ((verb.equals("submodule") && v.equals("foreach"))
+                        || (verb.equals("bisect") && v.equals("run"))) {
+                        return "git " + verb + " " + v;
+                    }
+                }
+                return null;
+            }
+            default:
+                return null;
+        }
+    }
+
     private static boolean shellInlineCode(@NonNull String name, @NonNull List<Word> args) {
         boolean scanAll = name.equals("su") || name.equals("tsu") || name.equals("login");
         for (Word a : args) {
             String v = a.value;
-            if (v.equals("--command") || v.startsWith("--command=")) return true;
+            if (v.equals("--command") || v.startsWith("--command=")
+                || v.equals("--session-command") || v.startsWith("--session-command=")) {
+                return true;
+            }
             if (v.equals("--")) return false;
+            if (readsStdin(v) || liveOptionWord(a)) return true; // sh -, sh /dev/stdin, sh $c
             if (v.startsWith("-") && !v.startsWith("--") && v.length() > 1) {
                 if (v.indexOf('c') > 0) return true;
                 continue;
             }
             if (v.startsWith("--")) continue;
             if (!scanAll) return false; // a script file: the rest are its arguments
+        }
+        return false;
+    }
+
+    /** Python modules that run code given as an argument ({@code -m timeit 'stmt'}). */
+    private static boolean pythonModuleRunsCode(
+        @NonNull String module, @NonNull List<Word> args, int from) {
+        String m = module.toLowerCase(Locale.US);
+        if (m.equals("timeit") || m.equals("code") || m.equals("ipython") || m.equals("runpy")) {
+            return true;
+        }
+        if (m.equals("pip") || m.equals("pip3") || m.equals("ensurepip")) return false;
+        for (int i = from; i < args.size(); i++) {
+            String v = args.get(i).value;
+            if (v.equals("-c") || (v.startsWith("-c") && !v.startsWith("--") && v.length() > 2)
+                || v.equals("--command") || v.startsWith("--command=") || v.equals("--code")
+                || v.startsWith("--code=")) {
+                return true; // IPython -c, black -c, ...
+            }
         }
         return false;
     }
@@ -3697,25 +4344,53 @@ public final class BabyActionCatalog {
         boolean php = name.startsWith("php");
         boolean node = name.equals("node") || name.equals("nodejs") || name.equals("bun")
             || name.equals("deno");
-        for (Word a : args) {
+        for (int ai = 0; ai < args.size(); ai++) {
+            Word a = args.get(ai);
             String v = a.value;
-            if (v.equals("--") || v.equals("-")) return false;
+            if (v.equals("--")) return false;
+            if (readsStdin(v)) return true; // python3 -, python3 /dev/stdin: code comes from a pipe
+            if (liveOptionWord(a)) return true; // python3 $c 'print(1)': $c may be -c
             if (!v.startsWith("-")) {
                 if (name.equals("deno") && v.equals("eval")) return true;
-                if (SCRIPT_FILE.matcher(v).matches()) return false;
+                if (SCRIPT_FILE.matcher(v).matches() || a.live) return false;
                 continue;
             }
             String lv = v.toLowerCase(Locale.US);
             if (python) {
-                if (v.equals("-m")) return false;
-                if (v.matches("-[A-Za-z]*c")) return true;
+                if (v.startsWith("--")) continue;
+                // A cluster such as -Bc or -Ic'code': -c takes the rest of the word as code.
+                for (int k = 1; k < v.length(); k++) {
+                    char c = v.charAt(k);
+                    if (c == 'c') return true;
+                    if (c == 'm') {
+                        String attached = v.substring(k + 1);
+                        if (!attached.isEmpty()) return pythonModuleRunsCode(attached, args, ai + 1);
+                        return ai + 1 < args.size()
+                            && pythonModuleRunsCode(args.get(ai + 1).value, args, ai + 2);
+                    }
+                    if (c == 'W' || c == 'X' || c == 'Q') break; // value attached or next word
+                }
             } else if (perl) {
-                if (v.matches("-[A-Za-z]*[eE]")) return true;
+                if (v.startsWith("--")) continue;
+                for (int k = 1; k < v.length(); k++) {
+                    char c = v.charAt(k);
+                    if (c == 'e' || c == 'E') return true;
+                    if (c == 'M' || c == 'm') {
+                        // -M'strict;system("id")' runs what follows as code
+                        if (!v.substring(k + 1).matches("[A-Za-z0-9_:=,.+/-]*")) return true;
+                        break;
+                    }
+                    if ("IdDFxiCV".indexOf(c) >= 0) break; // the rest of the word is a value
+                }
             } else if (ruby) {
-                if (v.matches("-[A-Za-z]*e")) return true;
+                if (v.startsWith("--")) continue;
+                for (int k = 1; k < v.length(); k++) {
+                    char c = v.charAt(k);
+                    if (c == 'e') return true;
+                    if ("rIKCExFi".indexOf(c) >= 0) break; // the rest of the word is a value
+                }
             } else if (php) {
-                if (v.equals("-r") || v.equals("-R") || v.equals("-B") || v.equals("-E")
-                    || lv.startsWith("--run") || lv.startsWith("--process")) {
+                if (v.matches("(?s)-[rRBE].*") || lv.startsWith("--run") || lv.startsWith("--process")) {
                     return true;
                 }
             } else if (node) {
@@ -3723,14 +4398,67 @@ public final class BabyActionCatalog {
                     || lv.startsWith("--print")) {
                     return true;
                 }
-            } else if (v.matches("-[A-Za-z]*[ceEp]") || lv.startsWith("--eval")
-                || lv.startsWith("--print") || lv.startsWith("--command")
+            } else if (v.matches("(?s)-[ceE].*") || v.matches("-[A-Za-z]*[ceEp]")
+                || lv.startsWith("--eval") || lv.startsWith("--print") || lv.startsWith("--command")
                 || lv.startsWith("--exec")) {
                 return true; // lua, luajit, rscript, julia, guile, tclsh ...
             }
         }
         return false;
     }
+
+    /** An option word that hands code to the program ({@code -c}, {@code -e}, {@code --eval}). */
+    private static boolean isCodeOption(@NonNull String v) {
+        if (v.length() < 2 || v.charAt(0) != '-') return false;
+        if (v.startsWith("--")) {
+            String lv = v.toLowerCase(Locale.US);
+            return lv.startsWith("--command") || lv.startsWith("--eval") || lv.startsWith("--exec")
+                || lv.startsWith("--print") || lv.startsWith("--session-command");
+        }
+        for (int k = 1; k < v.length(); k++) {
+            char c = v.charAt(k);
+            if (c == 'c' || c == 'e' || c == 'E') return true;
+        }
+        return false;
+    }
+
+    /** The plain value a {@code $name} / {@code ${name}} command word holds on this line, or null. */
+    @Nullable
+    private static String resolveCommandVariable(@NonNull Word first, @NonNull StrictState st) {
+        String v = first.value;
+        String varName;
+        if (v.startsWith("${") && v.endsWith("}")) varName = v.substring(2, v.length() - 1);
+        else if (v.startsWith("$")) varName = v.substring(1);
+        else return null;
+        if (!varName.matches("[A-Za-z_][A-Za-z0-9_]*")) return null;
+        String value = st.vars.get(varName);
+        if (value == null || value.isEmpty() || value.indexOf(' ') >= 0 || value.indexOf('\t') >= 0
+            || value.indexOf('$') >= 0 || value.indexOf('`') >= 0) {
+            return null;
+        }
+        return value;
+    }
+
+    /** {@code trap 'handler' SIGNAL}: the handler is a command line of its own. */
+    @Nullable
+    private static String trapHandlerLabel(@NonNull List<Word> args, int depth) {
+        for (Word a : args) {
+            String v = a.value;
+            if (v.startsWith("-")) continue; // -l, -p, -, --
+            if (v.trim().isEmpty() || a.live) return null; // '' ignores; live handlers: other rules
+            Lexed inner = lex(v);
+            String r = strictDanger(inner, new StrictState(), depth + 1);
+            if (r != null) return r;
+            if (!isAllowlisted(inner, depth + 1)) return failSafeLabel(inner, depth + 1);
+            return null;
+        }
+        return null;
+    }
+
+    /** git verbs that bring files in from outside (or rewrite the working folder). */
+    private static final java.util.Set<String> GIT_FETCHING_VERBS = new java.util.HashSet<>(
+        Arrays.asList("clone", "pull", "fetch", "checkout", "switch", "reset", "merge", "rebase",
+            "restore", "submodule", "cherry-pick", "am", "apply", "stash"));
 
     /** {@code 0} nothing, {@code 1} writes files, {@code 2} writes files fetched from outside. */
     private static int writeKind(@NonNull String name, @NonNull List<Word> args) {
@@ -3747,7 +4475,7 @@ public final class BabyActionCatalog {
             case "git": {
                 for (Word a : args) {
                     if (a.value.startsWith("-")) continue;
-                    return a.value.equals("clone") ? 2 : 0;
+                    return GIT_FETCHING_VERBS.contains(a.value) ? 2 : 0;
                 }
                 return 0;
             }
@@ -3772,6 +4500,43 @@ public final class BabyActionCatalog {
             case "gunzip": case "bunzip2": case "unxz": case "unzstd": case "7z": case "7za":
             case "unrar": case "unar":
                 return 2;
+            case "sort": {
+                for (Word a : args) {
+                    if (a.value.equals("-o") || a.value.startsWith("--output") || a.value.matches("-o.+")
+                        || a.value.matches("-[A-Za-z]+o")) {
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+            case "uniq": {
+                int operands = 0;
+                for (Word a : args) if (!a.value.startsWith("-")) operands++;
+                return operands >= 2 ? 1 : 0;
+            }
+            case "xxd": {
+                for (Word a : args) if (a.value.matches("-[A-Za-z]*r[A-Za-z]*")) return 1;
+                return 0;
+            }
+            case "split": case "csplit":
+                return 1;
+            case "openssl": {
+                for (Word a : args) if (a.value.equals("-out")) return 1;
+                return 0;
+            }
+            case "gpg": case "gpg2": {
+                for (Word a : args) {
+                    if (a.value.equals("-o") || a.value.startsWith("--output")) return 1;
+                }
+                return 0;
+            }
+            case "pip": case "pip3": {
+                for (Word a : args) {
+                    if (a.value.startsWith("-")) continue;
+                    return a.value.equals("download") || a.value.equals("wheel") ? 2 : 0;
+                }
+                return 0;
+            }
             case "sed": case "gsed":
                 return sedInPlace(args) ? 1 : 0;
             case "perl":
@@ -3809,8 +4574,21 @@ public final class BabyActionCatalog {
             }
             return false;
         }
-        if (PACKAGE_RUNNERS.contains(name)) return st.fetched && !name.equals("pkg")
-            && !name.equals("apt") && !name.equals("apt-get") && !name.equals("aptitude");
+        if (PACKAGE_RUNNERS.contains(name)) {
+            boolean systemPackages = name.equals("pkg") || name.equals("apt")
+                || name.equals("apt-get") || name.equals("aptitude");
+            if (systemPackages) {
+                // pkg/apt install ./x.deb installs a file this line wrote or downloaded.
+                for (Word a : args) {
+                    String v = a.value;
+                    if (!v.startsWith("-") && (v.endsWith(".deb") || v.indexOf('/') >= 0)) return true;
+                }
+                return false;
+            }
+            if (st.fetched) return true;
+            // A project script started right after the line wrote its definition (package.json).
+            return scriptRunVerb(name, args);
+        }
         if (name.equals("find")) {
             for (Word a : args) {
                 String v = a.value;
@@ -3839,14 +4617,49 @@ public final class BabyActionCatalog {
         return !isQuietProgram(name);
     }
 
+    /** {@code npm run x}, {@code yarn dev}, {@code pnpm start}, {@code bun run x}, {@code npx x}. */
+    private static boolean scriptRunVerb(@NonNull String name, @NonNull List<Word> args) {
+        if (name.equals("npx") || name.equals("pipx") || name.equals("bunx") || name.equals("uv")
+            || name.equals("deno") || name.equals("poetry")) {
+            return true;
+        }
+        String verb = null;
+        for (int i = 0; i < args.size(); i++) {
+            String v = args.get(i).value;
+            if (v.startsWith("-")) {
+                if (v.equals("--prefix") || v.equals("--cwd") || v.equals("--dir") || v.equals("-C")) i++;
+                continue;
+            }
+            verb = v;
+            break;
+        }
+        if (verb == null) return false;
+        if (name.equals("npm") || name.equals("cargo") || name.equals("go") || name.equals("bun")) {
+            return verb.equals("run") || verb.equals("run-script") || verb.equals("start")
+                || verb.equals("test") || verb.equals("restart") || verb.equals("exec")
+                || verb.equals("x") || verb.equals("create") || verb.equals("init")
+                || verb.equals("t") || verb.equals("tst") || verb.equals("build")
+                || verb.equals("dev");
+        }
+        // yarn / pnpm run a script for any word that is not a package-management verb
+        return !(verb.equals("install") || verb.equals("add") || verb.equals("remove")
+            || verb.equals("list") || verb.equals("ls") || verb.equals("info") || verb.equals("why")
+            || verb.equals("outdated") || verb.equals("audit") || verb.equals("config")
+            || verb.equals("cache") || verb.equals("version") || verb.equals("help")
+            || verb.equals("i") || verb.equals("ci") || verb.equals("upgrade")
+            || verb.equals("update") || verb.equals("up") || verb.equals("link")
+            || verb.equals("unlink") || verb.equals("init"));
+    }
+
     /** The destination a copy-like command writes to when it is a protected place, else null. */
     @Nullable
-    private static String protectedDestination(@NonNull String name, @NonNull List<Word> args) {
+    private static String protectedDestination(
+        @NonNull String name, @NonNull List<Word> args, @Nullable StrictState st) {
         List<String> positional = new ArrayList<>();
         String targetDir = null;
         boolean afterDashDash = false;
         switch (name) {
-            case "cp": case "mv": case "ln": case "install": case "rsync": {
+            case "cp": case "mv": case "ln": case "install": case "rsync": case "scp": {
                 for (int i = 0; i < args.size(); i++) {
                     String v = args.get(i).value;
                     if (!afterDashDash && v.equals("--")) {
@@ -3867,15 +4680,115 @@ public final class BabyActionCatalog {
                 }
                 String dest = targetDir != null ? targetDir
                     : positional.size() >= 2 ? positional.get(positional.size() - 1) : null;
-                if (dest != null && !(name.equals("rsync") && dest.indexOf(':') > 0)
-                    && isProtectedPlace(dest)) {
+                if (dest != null && !((name.equals("rsync") || name.equals("scp"))
+                    && dest.indexOf(':') > 0)
+                    && isProtectedPlace(dest, st)) {
                     return dest;
+                }
+                return null;
+            }
+            case "find": {
+                // find ... -fprintf FILE FORMAT / -fprint FILE / -fls FILE write FILE
+                for (int i = 0; i + 1 < args.size(); i++) {
+                    String v = args.get(i).value;
+                    if ((v.equals("-fprint") || v.equals("-fprint0") || v.equals("-fprintf")
+                        || v.equals("-fls")) && isProtectedPlace(args.get(i + 1).value, st)) {
+                        return args.get(i + 1).value;
+                    }
+                }
+                return null;
+            }
+            case "7z": case "7za": case "7zr": {
+                for (Word a : args) {
+                    if (a.value.startsWith("-o") && a.value.length() > 2
+                        && isProtectedPlace(a.value.substring(2), st)) {
+                        return a.value.substring(2);
+                    }
+                }
+                return null;
+            }
+            case "openssl": {
+                for (int i = 0; i + 1 < args.size(); i++) {
+                    String v = args.get(i).value;
+                    if ((v.equals("-out") || v.equals("-keyout") || v.equals("-writerand"))
+                        && isProtectedPlace(args.get(i + 1).value, st)) {
+                        return args.get(i + 1).value;
+                    }
+                }
+                return null;
+            }
+            case "gpg": case "gpg2": {
+                for (int i = 0; i < args.size(); i++) {
+                    String v = args.get(i).value;
+                    String target = null;
+                    if ((v.equals("-o") || v.equals("--output")) && i + 1 < args.size()) {
+                        target = args.get(i + 1).value;
+                    } else if (v.startsWith("--output=")) {
+                        target = v.substring(9);
+                    }
+                    if (target != null && isProtectedPlace(target, st)) return target;
+                }
+                return null;
+            }
+            case "ssh-keygen": {
+                for (int i = 0; i + 1 < args.size(); i++) {
+                    if (args.get(i).value.equals("-f") && isProtectedPlace(args.get(i + 1).value, st)) {
+                        return args.get(i + 1).value;
+                    }
+                }
+                return null;
+            }
+            case "patch": {
+                // patch FILE < diff / patch -i diff FILE / patch -o OUT: every operand may be written
+                for (int i = 0; i < args.size(); i++) {
+                    String v = args.get(i).value;
+                    if (v.equals("-i") || v.equals("--input") || v.equals("-r") || v.equals("-B")
+                        || v.equals("-V") || v.equals("-z") || v.equals("-F") || v.equals("-Y")
+                        || v.equals("-x")) {
+                        i++; // the value is a file we do not write to (or irrelevant)
+                        continue;
+                    }
+                    if ((v.equals("-o") || v.equals("--output") || v.equals("-d")
+                        || v.equals("--directory")) && i + 1 < args.size()) {
+                        i++;
+                        if (isProtectedPlace(args.get(i).value, st)) return args.get(i).value;
+                        continue;
+                    }
+                    if (v.startsWith("-") && v.length() > 1) continue;
+                    if (isProtectedPlace(v, st)) return v;
+                }
+                return null;
+            }
+            case "truncate": {
+                for (int i = 0; i < args.size(); i++) {
+                    String v = args.get(i).value;
+                    if (v.equals("-s") || v.equals("--size") || v.equals("-r")
+                        || v.equals("--reference")) {
+                        i++;
+                        continue;
+                    }
+                    if (v.startsWith("-") && v.length() > 1) continue;
+                    if (isProtectedPlace(v, st)) return v;
+                }
+                return null;
+            }
+            case "chmod": case "chown": case "chgrp": {
+                boolean modeSeen = false;
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.startsWith("--reference")) modeSeen = true;
+                    if (v.startsWith("-") && v.length() > 1) continue;
+                    if (!modeSeen) {
+                        modeSeen = true; // the mode / owner / group
+                        continue;
+                    }
+                    if (isProtectedPlace(v, st)) return v;
                 }
                 return null;
             }
             case "dd":
                 for (Word a : args) {
-                    if (a.value.startsWith("of=") && isProtectedPlace(a.value.substring(3))
+                    if (a.value.startsWith("of=") && isProtectedPlace(a.value.substring(3), st)
                         && !harmlessRedirectTarget(a.value.substring(3))) {
                         return a.value.substring(3);
                     }
@@ -3884,7 +4797,7 @@ public final class BabyActionCatalog {
             case "tee":
                 for (Word a : args) {
                     if (!a.value.startsWith("-") && !harmlessRedirectTarget(a.value)
-                        && isProtectedPlace(a.value)) {
+                        && isProtectedPlace(a.value, st)) {
                         return a.value;
                     }
                 }
@@ -3905,7 +4818,7 @@ public final class BabyActionCatalog {
                         skippedScript = true;
                         continue;
                     }
-                    if (isProtectedPlace(a.value)) return a.value;
+                    if (isProtectedPlace(a.value, st)) return a.value;
                 }
                 return null;
             }
@@ -3922,7 +4835,7 @@ public final class BabyActionCatalog {
                     positional.add(a.value);
                 }
                 if (clone && positional.size() >= 2
-                    && isProtectedPlace(positional.get(positional.size() - 1))) {
+                    && isProtectedPlace(positional.get(positional.size() - 1), st)) {
                     return positional.get(positional.size() - 1);
                 }
                 return null;
@@ -3944,30 +4857,96 @@ public final class BabyActionCatalog {
         }
         if (target == null) {
             st.cwdProtected = false; // plain cd: the home folder
+            st.cwd = TERMUX_HOME;
+            st.climbed = false;
             return;
         }
         if (target.equals("-")) return; // back to an earlier folder: unknown, keep the state
-        if (isProtectedPlace(target)) {
-            st.cwdProtected = true;
+        String known = resolveKnownPath(target, st);
+        if (known != null) {
+            st.cwd = known;
+            st.cwdProtected = isProtectedPlace(known, null);
+            st.climbed = false;
             return;
         }
-        String t = target.toLowerCase(Locale.US);
-        if (t.startsWith("/") || t.startsWith("~") || t.startsWith("$home")
-            || t.startsWith("${home}")) {
-            st.cwdProtected = false; // a known, ordinary place
+        if (isProtectedPlace(target, st)) {
+            st.cwdProtected = true;
+            st.cwd = null;
+            return;
         }
-        // A relative folder keeps whatever the current one was.
+        // A relative folder keeps whatever the current one was; remember that it climbed.
+        st.cwd = null;
+        if (target.startsWith("..") || target.contains("/..")) st.climbed = true;
+    }
+
+    /** Top-level folder names that mean "the system" when they follow a {@code ..}. */
+    private static final java.util.Set<String> SYSTEM_DIR_NAMES = new java.util.HashSet<>(
+        Arrays.asList("usr", "etc", "sbin", "system"));
+
+    /** Collapses {@code .} and {@code ..} of an absolute path ({@code ..} stops at the root). */
+    @NonNull
+    private static String normalizeAbsolute(@NonNull String path) {
+        java.util.ArrayList<String> stack = new java.util.ArrayList<>();
+        int n = path.length();
+        int start = 0;
+        for (int i = 0; i <= n; i++) {
+            if (i == n || path.charAt(i) == '/') {
+                int len = i - start;
+                if (len == 0 || (len == 1 && path.charAt(start) == '.')) {
+                    // skip
+                } else if (len == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') {
+                    if (!stack.isEmpty()) stack.remove(stack.size() - 1);
+                } else {
+                    stack.add(path.substring(start, i));
+                }
+                start = i + 1;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String part : stack) sb.append('/').append(part);
+        return sb.length() == 0 ? "/" : sb.toString();
+    }
+
+    /**
+     * The absolute, {@code ..}-free place a path points to, when that is known for certain: it
+     * starts with {@code ~}, {@code $HOME}, {@code $PREFIX} or {@code /}, or it is relative to a
+     * folder a {@code cd} reached. Null for anything that depends on a variable, a wildcard,
+     * another user, or a folder this line cannot know.
+     */
+    @Nullable
+    private static String resolveKnownPath(@NonNull String target, @Nullable StrictState st) {
+        String t = target.trim();
+        if (t.isEmpty()) return null;
+        String lower = t.toLowerCase(Locale.US);
+        if (lower.startsWith("${home}")) t = "~" + t.substring(7);
+        else if (lower.startsWith("$home")) t = "~" + t.substring(5);
+        else if (lower.startsWith("${prefix}")) t = PREFIX_PATH + t.substring(9);
+        else if (lower.startsWith("$prefix")) t = PREFIX_PATH + t.substring(7);
+        if (t.indexOf('$') >= 0 || t.indexOf('`') >= 0 || t.indexOf('*') >= 0
+            || t.indexOf('?') >= 0 || t.indexOf('[') >= 0 || t.indexOf('(') >= 0) {
+            return null;
+        }
+        if (t.equals("~")) return TERMUX_HOME;
+        if (t.startsWith("~/")) return normalizeAbsolute(TERMUX_HOME + "/" + t.substring(2));
+        if (t.startsWith("~")) return null;
+        if (t.startsWith("/")) return normalizeAbsolute(t);
+        if (st != null && st.cwd != null) return normalizeAbsolute(st.cwd + "/" + t);
+        return null;
     }
 
     /**
      * Places an ordinary beginner command should not write to without a question: dotfiles and
      * dot-folders (shell startup files, {@code ~/.termux}, {@code ~/.ssh}), {@code $PREFIX} and
-     * the system folders, a path that climbs out of the home folder, and any path whose real
-     * location depends on a variable, a wildcard or another user. Shared storage
-     * ({@code ~/storage}, {@code /sdcard}) is deliberately not listed here: copying a file to
-     * Downloads is everyday work.
+     * the system folders, a path that climbs out of the home folder (also through {@code ..}:
+     * {@code ~/../usr/bin} is {@code $PREFIX/bin}), and any path whose real location depends on a
+     * variable, a wildcard or another user. Shared storage ({@code ~/storage}, {@code /sdcard}) is
+     * deliberately not listed here: copying a file to Downloads is everyday work.
      */
     static boolean isProtectedPlace(@NonNull String target) {
+        return isProtectedPlace(target, null);
+    }
+
+    static boolean isProtectedPlace(@NonNull String target, @Nullable StrictState st) {
         String t = target.trim().toLowerCase(Locale.US);
         if (t.isEmpty()) return false;
         t = t.replace("${home}", "~").replace("$home", "~")
@@ -3976,40 +4955,56 @@ public final class BabyActionCatalog {
             || t.indexOf('?') >= 0 || t.indexOf('[') >= 0 || t.indexOf('(') >= 0) {
             return true;
         }
-        String rel;
-        if (t.equals("~") || t.equals(TERMUX_HOME)) {
-            return false;
-        } else if (t.startsWith("~/")) {
-            rel = t.substring(2);
-        } else if (t.startsWith("~")) {
+        if (t.startsWith("~") && !t.equals("~") && !t.startsWith("~/")) {
             return true; // ~user, ~+, ~-
-        } else if (t.startsWith(TERMUX_HOME + "/")) {
-            rel = t.substring(TERMUX_HOME.length() + 1);
-        } else if (t.startsWith("/")) {
-            String a = t.replaceAll("/+$", "");
-            if (a.isEmpty()) return true;
-            if (a.equals("/dev/null") || a.startsWith("/sdcard") || a.startsWith("/storage")
-                || a.startsWith("/mnt/sdcard")) {
-                return false;
+        }
+        String abs = resolveKnownPath(t, st);
+        if (abs != null) return isProtectedAbsolute(abs);
+        // A relative path from a folder this line cannot know (usually a project folder).
+        int ups = 0;
+        java.util.ArrayList<String> stack = new java.util.ArrayList<>();
+        int n = t.length();
+        int start = 0;
+        for (int i = 0; i <= n; i++) {
+            if (i == n || t.charAt(i) == '/') {
+                int len = i - start;
+                if (len == 0 || (len == 1 && t.charAt(start) == '.')) {
+                    // skip
+                } else if (len == 2 && t.charAt(start) == '.' && t.charAt(start + 1) == '.') {
+                    if (!stack.isEmpty()) stack.remove(stack.size() - 1);
+                    else ups++;
+                } else {
+                    stack.add(t.substring(start, i));
+                }
+                start = i + 1;
             }
-            String[] roots = {"/data", "/system", "/vendor", "/etc", "/usr", "/bin", "/sbin", "/lib",
-                "/proc", "/sys", "/dev", "/root", "/var", "/opt", "/boot", "/product", "/apex",
-                "/odm", "/oem", "/cache", "/persist", "/mnt"};
-            for (String root : roots) {
-                if (a.equals(root) || a.startsWith(root + "/")) return true;
+        }
+        if (ups >= 3) return true;
+        for (String part : stack) {
+            if (part.startsWith(".")) return true;
+        }
+        boolean climbed = ups >= 1 || (st != null && st.climbed);
+        return climbed && !stack.isEmpty() && SYSTEM_DIR_NAMES.contains(stack.get(0));
+    }
+
+    private static boolean isProtectedAbsolute(@NonNull String abs) {
+        if (abs.equals(TERMUX_HOME)) return false;
+        if (abs.startsWith(TERMUX_HOME + "/")) {
+            for (String part : abs.substring(TERMUX_HOME.length() + 1).split("/")) {
+                if (part.startsWith(".")) return true;
             }
             return false;
-        } else {
-            rel = t;
         }
-        int ups = 0;
-        for (String part : rel.split("/+")) {
-            if (part.isEmpty() || part.equals(".")) continue;
-            if (part.equals("..")) {
-                if (++ups >= 3) return true;
-                continue;
-            }
-            if (part.startsWith(".")) return true;
+        if (abs.equals("/")) return true;
+        if (abs.equals("/dev/null") || abs.startsWith("/sdcard") || abs.startsWith("/storage")
+            || abs.startsWith("/mnt/sdcard")) {
+            return false;
+        }
+        String[] roots = {"/data", "/system", "/vendor", "/etc", "/usr", "/bin", "/sbin", "/lib",
+            "/proc", "/sys", "/dev", "/root", "/var", "/opt", "/boot", "/product", "/apex",
+            "/odm", "/oem", "/cache", "/persist", "/mnt"};
+        for (String root : roots) {
+            if (abs.equals(root) || abs.startsWith(root + "/")) return true;
         }
         return false;
     }
