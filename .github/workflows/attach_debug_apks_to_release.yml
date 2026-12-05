@@ -5,7 +5,26 @@ on:
     types: [published]
 
 jobs:
+  # Never sign and publish code that does not pass its own tests and lint.
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Run unit tests and lint
+        run: ./gradlew --no-daemon test :app:lintDebug
+
   attach-apks:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -48,6 +67,8 @@ jobs:
 
           export TERMUX_APP_VERSION_NAME="${GITHUB_REF_NAME#v}"
           export TERMUX_APK_VERSION_TAG="${GITHUB_REF_NAME}-${TERMUX_PACKAGE_VARIANT}-github-release"
+          # Strictly increasing per workflow run (the default 118 is only for local builds).
+          export TERMUX_APP_VERSION_CODE="$((118 + GITHUB_RUN_NUMBER))"
           ./gradlew --no-daemon assembleRelease
 
           cd app/build/outputs/apk/release
@@ -75,5 +96,5 @@ jobs:
         run: |
           cd app/build/outputs/apk/release
           mapfile -t apks < <(jq -r '.elements[].outputFile' output-metadata.json)
-          gh release upload "$GITHUB_REF_NAME" "${apks[@]}" \
+          gh release upload --clobber "$GITHUB_REF_NAME" "${apks[@]}" \
             "termux-baby_${GITHUB_REF_NAME}-${TERMUX_PACKAGE_VARIANT}-github-release_sha256sums"

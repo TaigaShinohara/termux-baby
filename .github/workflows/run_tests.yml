@@ -24,3 +24,27 @@ jobs:
     - name: Execute tests
       run: |
         ./gradlew test
+
+  # The release variant (R8 minification) and lint only ever ran when a release was
+  # published. Build the unsigned release and run lint on every pull request so
+  # shrinker, lint and string-format problems are caught before release time.
+  release-build-and-lint:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Clone repository
+      uses: actions/checkout@v6
+    - name: Setup java 17
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+    - name: Lint (debug) and assemble minified release (unsigned)
+      run: |
+        ./gradlew :app:lintDebug :app:assembleRelease
+    - name: Attach lint report
+      if: failure()
+      uses: actions/upload-artifact@v6
+      with:
+        name: lint-report
+        path: app/build/reports/lint-results-debug.*
+        if-no-files-found: ignore
