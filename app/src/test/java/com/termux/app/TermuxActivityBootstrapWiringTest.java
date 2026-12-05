@@ -14,7 +14,6 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
-import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowDialog;
@@ -107,9 +106,15 @@ public class TermuxActivityBootstrapWiringTest {
         Field visible = TermuxActivity.class.getDeclaredField("mIsVisible");
         visible.setAccessible(true);
         visible.setBoolean(activity, true);
-        ServiceController<TermuxService> service = Robolectric.buildService(TermuxService.class).create();
+        // The service's own onCreate (foreground notification, wake locks) is not
+        // what is under test: build it without it and give it the shell manager,
+        // which is all onServiceConnected reads for an empty session list.
+        TermuxService service = new TermuxService();
+        Field shellManager = TermuxService.class.getDeclaredField("mShellManager");
+        shellManager.setAccessible(true);
+        shellManager.set(service, com.termux.shared.termux.shell.TermuxShellManager.getShellManager());
         activity.onServiceConnected(new ComponentName(activity, TermuxService.class),
-            service.get().onBind(new Intent(activity, TermuxService.class)));
+            service.onBind(new Intent(activity, TermuxService.class)));
         ShadowLooper.idleMainLooper();
 
         assertTrue("the activity waits for the install", getBooleanField(activity, "mIsBootstrapSetupRunning"));
