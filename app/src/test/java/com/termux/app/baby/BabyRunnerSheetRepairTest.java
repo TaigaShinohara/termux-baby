@@ -203,6 +203,8 @@ public class BabyRunnerSheetRepairTest {
         button(sheet, R.id.runner_primary_button).performClick();
         AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        // Dialog button clicks are delivered through the main looper.
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
 
         waitFor(install, BabyRunSession.State.CANCELLED);
         assertTrue(!sheet.isShowing());
