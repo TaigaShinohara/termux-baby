@@ -121,21 +121,64 @@ public final class BabyShellDefaults {
         return t;
     });
 
+    /** Longest the caller (usually the main thread) waits for the file pass to finish. */
+    static final long MAX_CALLER_WAIT_MS = 250;
+
     /**
      * Brings the default shell files in the real Termux $HOME up to date.
-     * Returns immediately; the work happens on a background thread. A file
-     * the user deliberately deleted after Baby created it is NOT recreated.
+     * The I/O runs on a background thread (an fsync must not stall the UI),
+     * but the caller waits a short, bounded time (at most
+     * {@link #MAX_CALLER_WAIT_MS}) for it: the first terminal session is
+     * created right after this call, and a bash that starts before
+     * {@code ~/.bashrc} exists would miss the Baby prompt and aliases. On a
+     * slow disk the wait simply times out and the pass finishes in the
+     * background; use {@link #ensureDefaultShellFiles(Runnable)} to be told
+     * when. A file the user deliberately deleted after Baby created it is NOT
+     * recreated.
      */
     public static void ensureDefaultShellFiles() {
+        java.util.concurrent.Future<?> pass = submitPass(null);
+        if (pass == null) return;
         try {
-            IO.execute(() -> {
+            pass.get(MAX_CALLER_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable timeoutOrFailure) {
+            // Cosmetic setup: keep going, the pass completes in the background.
+        }
+    }
+
+    /**
+     * Fully asynchronous variant: never blocks the caller.
+     *
+     * @param onDone invoked on the MAIN thread after the pass finished (also
+     * when it failed, so a caller waiting to create the first terminal
+     * session never waits forever); may be null
+     */
+    public static void ensureDefaultShellFiles(@Nullable Runnable onDone) {
+        if (submitPass(onDone) == null && onDone != null) {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(onDone);
+        }
+    }
+
+    @Nullable
+    private static java.util.concurrent.Future<?> submitPass(@Nullable Runnable onDone) {
+        try {
+            return IO.submit(() -> {
                 try {
                     ensureDefaultShellFiles(TermuxConstants.TERMUX_HOME_DIR);
                 } catch (Throwable ignored) {
                     // Cosmetic setup: never let it take the app down.
                 }
+                if (onDone != null) {
+                    try {
+                        new android.os.Handler(android.os.Looper.getMainLooper()).post(onDone);
+                    } catch (Throwable ignored) {
+                    }
+                }
             });
-        } catch (Throwable ignored) {
+        } catch (Throwable rejected) {
+            return null;
         }
     }
 

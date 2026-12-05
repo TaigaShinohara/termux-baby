@@ -201,9 +201,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         Logger.logVerbose(LOG_TAG, "onDestroy");
 
         babyRunSessions.getRegistry().removeListener(babyRunListener);
+        // Stop is asynchronous (SIGINT/SIGTERM grace, up to ~8 s for package
+        // managers) and the runs still use $PREFIX/tmp, so do not wipe it
+        // underneath them: clear it only once they have really finished.
         babyRunSessions.cancelRunning();
         releaseBabyLocks();
-        TermuxShellUtils.clearTermuxTMPDIR(true);
+        clearTmpDirAfterBabyRuns();
 
         actionReleaseWakeLock(false);
         if (!mWantsToStop)
@@ -333,6 +336,36 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
 
+
+    /**
+     * Clears $PREFIX/tmp right away when no Baby run is active, otherwise
+     * after the runs have wound down (bounded wait on a daemon thread, so
+     * onDestroy never blocks). A run being stopped keeps its temp files until
+     * its process tree is gone; if the process dies first the files are
+     * simply left for the next start.
+     */
+    private void clearTmpDirAfterBabyRuns() {
+        final BabyRunSessionRegistry registry = babyRunSessions.getRegistry();
+        if (!registry.hasRunning()) {
+            TermuxShellUtils.clearTermuxTMPDIR(true);
+            return;
+        }
+        Thread cleaner = new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 20_000L;
+            try {
+                while (registry.hasRunning() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(200);
+                }
+                TermuxShellUtils.clearTermuxTMPDIR(true);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable t) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "Deferred TMPDIR cleanup failed", t);
+            }
+        }, "baby-tmp-cleanup");
+        cleaner.setDaemon(true);
+        cleaner.start();
+    }
 
     /** Partial wake lock + Wi-Fi lock for the duration of Baby runs. Never throws. */
     @SuppressLint({"WakelockTimeout", "WifiManagerLeak"})

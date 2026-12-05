@@ -41,6 +41,7 @@ import android.widget.Toast;
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.baby.BabyAction;
+import com.termux.app.baby.BabyCommandExecutor;
 import com.termux.app.baby.BabyModeController;
 import com.termux.app.baby.BabyRunSession;
 import com.termux.app.baby.BabyShellDefaults;
@@ -73,6 +74,7 @@ import com.termux.shared.termux.theme.TermuxThemeUtils;
 import com.termux.shared.theme.NightMode;
 import com.termux.shared.view.KeyboardUtils;
 import com.termux.shared.view.ViewUtils;
+import com.termux.shared.termux.shell.TermuxShellManager;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
@@ -276,16 +278,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     @Nullable
     private Intent mBootstrapIntent;
 
-    /**
-     * Process-wide bootstrap guard. A recreation during the first install
-     * (language change, dark mode) must not start a second extraction into
-     * the same staging directory: the new instance waits for the first one
-     * to finish instead. The timestamp makes a failed install (whose
-     * completion callback never fires) expire so a later attempt can retry.
-     */
-    private static final AtomicLong sBootstrapStartedAt = new AtomicLong(0L);
-    private static final long BOOTSTRAP_STALE_MS = 10L * 60L * 1000L;
-    private static volatile WeakReference<TermuxActivity> sBootstrapOwner = new WeakReference<>(null);
+    // There is deliberately no activity-level install guard here: the single-flight
+    // lock lives in TermuxInstaller, which joins every (re)created instance to the
+    // running install and delivers its result to whichever instance is live.
     private static volatile WeakReference<TermuxActivity> sLiveInstance = new WeakReference<>(null);
 
     private boolean mIsOnboardingInProgress;
@@ -293,6 +288,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean mIsBabyEnvironmentReady;
     private static final String ARG_ONBOARDING_IN_PROGRESS = "onboarding_in_progress";
     private boolean mIsBootstrapSetupRunning = false;
+    /** When the "setup is incomplete" repair offer was last shown or declined (0 = never). */
+    private long mRepairOfferAt = 0L;
+    private static final long REPAIR_OFFER_COOLDOWN_MS = 2L * 60L * 1000L;
     private static final int CONTEXT_MENU_SELECT_URL_ID = 0;
     private static final int CONTEXT_MENU_SHARE_TRANSCRIPT_ID = 1;
     private static final int CONTEXT_MENU_SHARE_SELECTED_TEXT = 10;
@@ -538,11 +536,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         dismissTrackedDialogs();
 
         if (sLiveInstance.get() == this) sLiveInstance = new WeakReference<>(null);
-        if (isFinishing() && sBootstrapOwner.get() == this) {
-            // The user left while the installer was up: let a later start retry.
-            sBootstrapStartedAt.set(0L);
-            sBootstrapOwner = new WeakReference<>(null);
-        }
 
         if (mBabyModeController != null) {
             mBabyModeController.destroy();
@@ -1829,29 +1822,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void ensureBootstrapAndInitialSession(@Nullable final Intent intent) {
-        long now = android.os.SystemClock.elapsedRealtime();
-        long startedAt = sBootstrapStartedAt.get();
-        boolean installInFlight = startedAt != 0L && now - startedAt < BOOTSTRAP_STALE_MS;
-        if (mIsBootstrapSetupRunning && installInFlight) return;
+        // One request per instance. Whether an install is already running
+        // (an earlier instance before a recreation) is decided atomically by
+        // TermuxInstaller, which then makes this instance wait for it and
+        // reports to it - including errors - when it ends.
+        if (mIsBootstrapSetupRunning) return;
 
         mIsBootstrapSetupRunning = true;
         mBootstrapIntent = intent;
-        if (installInFlight && sBootstrapOwner.get() != this) {
-            // An earlier instance of this activity (before a recreation) is
-            // already installing into the same staging directory. Do not
-            // start a second extraction: its completion is forwarded to the
-            // live instance, i.e. this one.
-            return;
-        }
-        sBootstrapStartedAt.set(now);
-        sBootstrapOwner = new WeakReference<>(this);
-        TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
-            sBootstrapStartedAt.set(0L);
-            sBootstrapOwner = new WeakReference<>(null);
-            final TermuxActivity target = sLiveInstance.get();
-            if (target == null) return; // every instance is gone
-            target.runOnUiThread(target::onBootstrapReady);
-        });
+        TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this,
+            () -> runOnUiThread(TermuxActivity.this::onBootstrapReady));
     }
 
     /** The bootstrap finished (or was already present): create the first session. */
@@ -1863,6 +1843,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             || isFinishing() || isDestroyed()) return; // Activity might have been destroyed.
         ensureHushLoginOnce();
         BabyShellDefaults.ensureDefaultShellFiles();
+        // The user was just offered a repair at start-up and chose "Keep as
+        // is": do not ask again right away (see REPAIR_OFFER_COOLDOWN_MS).
+        if (!TermuxInstaller.isPrefixUsable(TermuxConstants.TERMUX_PREFIX_DIR)) {
+            mRepairOfferAt = android.os.SystemClock.elapsedRealtime();
+        }
         markBabyEnvironmentReady();
         try {
             boolean launchFailsafe = false;
@@ -1903,14 +1888,60 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void markBabyEnvironmentReady() {
-        mIsBabyEnvironmentReady = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR, "sh").canExecute();
+        mIsBabyEnvironmentReady = TermuxInstaller.isPrefixUsable(TermuxConstants.TERMUX_PREFIX_DIR);
         if (mBabyModeController != null) {
             mBabyModeController.setEnvironmentReady(mIsBabyEnvironmentReady);
         }
+        offerRepairIfBroken();
+    }
+
+    /**
+     * The way back to repair once the start-up offer is gone (after "Keep as
+     * is", or when {@code bin/sh} broke while the app was running): when the
+     * shell is missing and nothing is installing, say so with a dismissible
+     * dialog that leads into the same confirmed repair. Not modal-forever:
+     * "Not now" closes it, and it is re-checked on every resume.
+     */
+    private void offerRepairIfBroken() {
+        if (mIsBabyEnvironmentReady || mIsBootstrapSetupRunning
+            || !mIsVisible || isFinishing() || isDestroyed() || mTermuxService == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (mRepairOfferAt != 0L && now - mRepairOfferAt < REPAIR_OFFER_COOLDOWN_MS) return;
+        if (!TermuxInstaller.isPrefixBroken(TermuxConstants.TERMUX_PREFIX_DIR)) return;
+
+        mRepairOfferAt = now;
+        showTrackedDialog(new AlertDialog.Builder(this)
+            .setTitle(R.string.baby_p4_repair_title)
+            .setMessage(R.string.baby_p4_repair_entry_message)
+            .setPositiveButton(R.string.baby_p4_repair_entry_action, (dialog, which) -> {
+                dialog.dismiss();
+                startUserRepair();
+            })
+            .setNegativeButton(R.string.baby_p4_repair_not_now, (dialog, which) -> dialog.dismiss())
+            .create());
+    }
+
+    private void startUserRepair() {
+        if (mTermuxService == null || mIsBootstrapSetupRunning || isFinishing() || isDestroyed()) return;
+        int tasks = TermuxShellManager.getShellManager().mTermuxTasks.size();
+        boolean babyRunBusy = new BabyCommandExecutor().isBusy();
+        mIsBootstrapSetupRunning = true;
+        TermuxInstaller.startUserRepair(this, tasks, babyRunBusy, mTermuxService.getTermuxSessionsSize(),
+            () -> runOnUiThread(this::onBootstrapReady), () -> {
+                // Refused or declined: nothing was started, so nothing is pending.
+                mIsBootstrapSetupRunning = false;
+                mRepairOfferAt = android.os.SystemClock.elapsedRealtime();
+            });
     }
 
     private void showOnboardingWhenReady() {
-        if (!mIsOnboardingRequested || !mIsBabyEnvironmentReady || !mIsVisible
+        // Re-check the shell on every resume (this runs from onResume): it may
+        // have broken or been fixed while the app was alive. This also offers
+        // the repair when it is broken and nothing is installing.
+        if (mTermuxService != null && !mIsBootstrapSetupRunning) markBabyEnvironmentReady();
+        // Onboarding is only held back while an install is running; with a
+        // broken shell it still opens (its try step reports "not ready").
+        if (!mIsOnboardingRequested || mIsBootstrapSetupRunning || !mIsVisible
             || isFinishing() || isDestroyed()) return;
 
         mIsOnboardingRequested = false;

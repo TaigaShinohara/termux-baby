@@ -2,7 +2,7 @@
 <resources>
     <!-- Error categories added by the execution-core hardening -->
     <string name="baby_p1_error_dpkg_interrupted">An earlier install was stopped half-way, so the package system needs to finish it first. Tap Repair, then try again.</string>
-    <string name="baby_p1_error_lock_held">Another install is still running. Wait a minute, or close other terminal tabs, then try again. If it keeps happening, restart the app.</string>
+    <string name="baby_p1_error_lock_held">Another install is still running, and waiting about 2 minutes did not help. Let it finish, or close other terminal tabs, then try again. If it keeps happening, restart the app.</string>
     <string name="baby_p1_error_storage_full">Your phone is out of storage space. Free up some space (photos, downloads, unused apps), then try again.</string>
     <string name="baby_p1_error_killed">Android stopped this task, usually to save battery or memory. Keep the app open on screen while it runs, then try again.</string>
     <string name="baby_p1_error_package_not_found">That package could not be found. Refresh the package list with \"pkg update\" and try again.</string>
@@ -22,4 +22,13 @@
     <string name="baby_p1_repair_action">Repair</string>
     <string name="baby_p1_repair_dismiss">Not now</string>
     <string name="baby_p1_stop_install_warning">Stopping now can leave the install half done. You can repair it afterwards.</string>
+
+    <!-- Run status captions (session bar chips) and cancelled result -->
+    <string name="baby_p1_error_cancelled">You stopped this task.</string>
+    <string name="baby_p1_status_queued">Waiting</string>
+    <string name="baby_p1_status_running">Running</string>
+    <string name="baby_p1_status_stopping">Stopping…</string>
+    <string name="baby_p1_status_done">Done</string>
+    <string name="baby_p1_status_failed">Failed</string>
+    <string name="baby_p1_status_stopped">Stopped</string>
 </resources>

@@ -18,4 +18,9 @@
 
     <!-- Input boxes -->
     <string name="baby_input_too_long">長すぎます。%1$d 文字までです。</string>
+
+    <!-- Runner: stop confirmation during an install, repair labels -->
+    <string name="baby_p2_stop_install_title">このインストールを止めますか？</string>
+    <string name="baby_p2_stop_install_keep">つづける</string>
+    <string name="baby_p2_repair_update_list">パッケージ一覧を更新</string>
 </resources>

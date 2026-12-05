@@ -54,10 +54,14 @@ public final class BabyInterruptedRunStore {
     /**
      * Finishes a half-done package install and repairs missing dependencies.
      * Safe to run when nothing is wrong. {@code ;} (not {@code &&}) so the
-     * second step still runs when the first has nothing to do.
+     * second step still runs when the first has nothing to do. A bare
+     * {@code dpkg} never reads {@code APT_CONFIG}, so the conffile policy
+     * (keep the user's file, never ask) is passed explicitly; stdin is
+     * {@code /dev/null} and {@code DEBIAN_FRONTEND=noninteractive} is set by
+     * the executor, so nothing can block on a question.
      */
     public static final String REPAIR_COMMAND =
-        "dpkg --configure -a; apt-get -y --fix-broken install";
+        "dpkg --force-confdef --force-confold --configure -a; apt-get -y --fix-broken install";
 
     /** Source id used for repair runs started by {@link BabyRunSessions#startRepair}. */
     public static final String REPAIR_SOURCE_ID = "baby_repair";
@@ -71,19 +75,77 @@ public final class BabyInterruptedRunStore {
     private static final String K_REPAIR_SOURCE = "repair_source";
     private static final String K_REPAIR_AT = "repair_at";
 
-    private static final Pattern RISKY = Pattern.compile(
-        "(^|[^a-z0-9_-])(pkg|apt|apt-get|aptitude|dpkg|npm|npx|pnpm|yarn|pip|pip3|proot-distro)([^a-z0-9_-]|$)");
+    /** Programs that touch the package database (matched as the command word). */
+    private static final java.util.Set<String> PACKAGE_PROGRAMS = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "pkg", "apt", "apt-get", "aptitude", "dpkg", "npm", "npx", "pnpm", "yarn",
+            "pip", "pip3", "pipx", "proot-distro", "termux-change-repo"));
+
+    /** Words that may precede the real command in a segment. */
+    private static final java.util.Set<String> COMMAND_PREFIXES = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "sudo", "env", "command", "exec", "nohup", "time", "nice", "ionice", "stdbuf",
+            "timeout", "builtin", "then", "do", "else", "elif", "if", "while", "until", "!",
+            "xargs", "doas", "su-exec"));
+
+    private static final Pattern SEGMENT_SPLIT = Pattern.compile("[;&|\\n(){}`]+");
+    private static final Pattern ASSIGNMENT = Pattern.compile("^[a-z_][a-z0-9_]*=.*");
 
     private BabyInterruptedRunStore() {
     }
 
     /**
      * True for commands that can leave the package database half-done when
-     * killed (package managers and the installers built on them).
+     * killed (package managers and the installers built on them). The program
+     * must be in COMMAND position (start of the command, or after
+     * {@code ; && || |} and an optional {@code sudo}/{@code env}/VAR=x
+     * prefix), so {@code cat apt.txt}, {@code ls ~/pkg} or {@code echo npm}
+     * are not package commands.
      */
     public static boolean isPackageCommand(@Nullable String command) {
         if (command == null) return false;
-        return RISKY.matcher(command.toLowerCase(Locale.US)).find();
+        for (String segment : SEGMENT_SPLIT.split(command.toLowerCase(Locale.US))) {
+            String[] words = segment.trim().split("\\s+");
+            int i = 0;
+            while (i < words.length) {
+                String word = words[i];
+                if (word.isEmpty()) {
+                    i++;
+                } else if (ASSIGNMENT.matcher(word).matches()) {
+                    i++;
+                } else if (COMMAND_PREFIXES.contains(word)) {
+                    i++;
+                    // Options of the wrapper ("sudo -E", "nice -n 5", "env -i").
+                    while (i < words.length && words[i].startsWith("-")) i++;
+                } else {
+                    break;
+                }
+            }
+            if (i >= words.length) continue;
+            String program = programName(words[i]);
+            if (PACKAGE_PROGRAMS.contains(program)) return true;
+            if (program.startsWith("python") && i + 2 < words.length
+                && "-m".equals(words[i + 1])
+                && ("pip".equals(words[i + 2]) || "pip3".equals(words[i + 2]))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code "$PREFIX/bin/pkg"} -> {@code pkg}. */
+    @NonNull
+    private static String programName(@NonNull String word) {
+        String name = word.replaceAll("^[\"']+", "");
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+        int end = 0;
+        while (end < name.length()) {
+            char c = name.charAt(end);
+            if (Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == '.') end++;
+            else break;
+        }
+        return name.substring(0, end);
     }
 
     public static void begin(@NonNull Context context, @NonNull BabyRunSession session) {

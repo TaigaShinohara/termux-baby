@@ -10,6 +10,13 @@
     <string name="baby_p4_repair_confirm_yes">Replace</string>
     <string name="baby_p4_repair_confirm_no">Go back</string>
     <string name="baby_p4_bootstrap_no_space">There is not enough free storage. Free up some space and try again.</string>
+    <string name="baby_p4_repair_no_space">Not enough free storage to reinstall safely: about %1$d MB must be free. Your current setup has not been changed. Free up some space, then try again.</string>
+    <string name="baby_p4_repair_blocked_tasks">A background task is still running from the system folder. Stop it first, then reinstall. Nothing has been changed.</string>
+    <string name="baby_p4_repair_blocked_runs">A command is still running. Wait for it to finish (or stop it), then reinstall. Nothing has been changed.</string>
+    <string name="baby_p4_repair_sessions_warning">Terminal windows that are open keep running the old programs. Close and reopen them after the reinstall.</string>
+    <string name="baby_p4_repair_entry_message">The setup is incomplete, so commands cannot run.</string>
+    <string name="baby_p4_repair_not_now">Not now</string>
+    <string name="baby_p4_repair_entry_action">Repair…</string>
 
     <!-- Onboarding replay opened from Settings while in Terminal mode -->
     <string name="baby_p4_onboarding_done">Done</string>

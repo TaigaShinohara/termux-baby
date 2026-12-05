@@ -18,4 +18,9 @@
 
     <!-- Input boxes -->
     <string name="baby_input_too_long">That is too long. The limit is %1$d characters.</string>
+
+    <!-- Runner: stop confirmation during an install, repair labels -->
+    <string name="baby_p2_stop_install_title">Stop this install?</string>
+    <string name="baby_p2_stop_install_keep">Keep installing</string>
+    <string name="baby_p2_repair_update_list">Refresh the package list</string>
 </resources>

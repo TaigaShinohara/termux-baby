@@ -170,8 +170,17 @@ public final class BabyErrorTranslator {
             || lower.contains("unable to acquire the dpkg frontend lock")
             || lower.contains("unable to lock the administration directory")
             || lower.contains("unable to lock directory")
+            || lower.contains("held by process")
             || lower.contains("is another process using it")) {
             return new TranslatedError(ErrorCategory.LOCK_HELD, null, null);
+        }
+        // Killed by a signal nobody on this side sent (our own stop/timeout
+        // returned as cancelled/timedOut above): the low-memory killer or the
+        // Android 12+ phantom-process limit. The exit code is hard evidence,
+        // so it outranks every text heuristic below: an early harmless
+        // "No such file or directory" warning in the log must not hide it.
+        if (exitCode == 137 || exitCode == 143) {
+            return new TranslatedError(ErrorCategory.KILLED_BY_SYSTEM, null, null);
         }
         if (lower.contains("no space left on device")
             || lower.contains("disk quota exceeded")
@@ -233,13 +242,6 @@ public final class BabyErrorTranslator {
         if (lower.contains("unable to locate package")
             || lower.contains("has no installation candidate")) {
             return new TranslatedError(ErrorCategory.PACKAGE_NOT_FOUND, null, null, "pkg update");
-        }
-
-        // 7. Killed by a signal nobody on this side sent (we report our own
-        // stop/timeout as cancelled/timedOut above): low-memory killer or
-        // the Android 12+ phantom-process limit.
-        if (exitCode == 137 || exitCode == 143) {
-            return new TranslatedError(ErrorCategory.KILLED_BY_SYSTEM, null, null);
         }
 
         return new TranslatedError(ErrorCategory.UNKNOWN, null, null);
@@ -312,6 +314,7 @@ public final class BabyErrorTranslator {
             case PACKAGE_NOT_FOUND:
                 return context.getString(R.string.baby_p1_error_package_not_found);
             case CANCELLED:
+                return context.getString(R.string.baby_p1_error_cancelled);
             case UNKNOWN:
             default:
                 return context.getString(R.string.baby_error_generic);

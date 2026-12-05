@@ -7,7 +7,9 @@ import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.os.Build;
 import android.view.HapticFeedbackConstants;
+import android.annotation.SuppressLint;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
@@ -108,6 +110,8 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
         recentContainer = root.findViewById(R.id.note_recent_container);
         emptyListText = root.findViewById(R.id.note_empty_text);
 
+        installNoteTouchHandling();
+
         // The keyboard must not push Save off screen.
         if (getWindow() != null) {
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -165,6 +169,30 @@ public final class BabyQuickNoteSheet extends BottomSheetDialog {
         });
 
         refreshRecentNotes();
+    }
+
+    /**
+     * A drag that starts inside the note box belongs to the text (scrolling a
+     * long note, moving the cursor), never to the sheet: otherwise a downward
+     * drag hides the sheet and pops "Discard this note?" every time the user
+     * tries to scroll back up. The sheet is still dragged by its handle and
+     * header, and closed with Close / back.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private void installNoteTouchHandling() {
+        noteInput.setNestedScrollingEnabled(true);
+        noteInput.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (v.getParent() != null) {
+                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    v.getParent().requestDisallowInterceptTouchEvent(false);
+                }
+            }
+            // Let the EditText handle the touch itself (cursor, selection, scroll).
+            return false;
+        });
     }
 
     @Override

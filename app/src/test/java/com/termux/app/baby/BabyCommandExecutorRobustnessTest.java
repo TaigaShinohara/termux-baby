@@ -382,7 +382,7 @@ public class BabyCommandExecutorRobustnessTest {
         assertNull("plain failure must not offer repair", BabyInterruptedRunStore.getPendingRepair(context));
 
         BabyRunSession stopped = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, p("echo pkg; sleep 30"),
+            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 30; }; pkg"),
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         BabyInterruptedRunStore.begin(context, stopped);
         stopped.start(executor);
@@ -396,7 +396,7 @@ public class BabyCommandExecutorRobustnessTest {
 
         // A later successful package run clears it.
         BabyRunSession ok = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, "echo pkg",
+            "Install", R.drawable.ic_baby_sparkle, "pkg() { :; }; pkg",
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         ok.start(executor);
         waitForState(ok, BabyRunSession.State.SUCCESS);
@@ -420,6 +420,19 @@ public class BabyCommandExecutorRobustnessTest {
         assertTrue(BabyInterruptedRunStore.isPackageCommand("cd x && apt-get -y upgrade"));
         assertFalse(BabyInterruptedRunStore.isPackageCommand("ls -la"));
         assertFalse(BabyInterruptedRunStore.isPackageCommand("echo mypkgname"));
+        // L-6: only the command word counts, not any mention.
+        assertFalse(BabyInterruptedRunStore.isPackageCommand("cat apt.txt"));
+        assertFalse(BabyInterruptedRunStore.isPackageCommand("ls ~/pkg"));
+        assertFalse(BabyInterruptedRunStore.isPackageCommand("echo npm"));
+        assertFalse(BabyInterruptedRunStore.isPackageCommand("mkdir -p -- 'pip'"));
+        assertTrue(BabyInterruptedRunStore.isPackageCommand("sudo -E pkg update"));
+        assertTrue(BabyInterruptedRunStore.isPackageCommand("FOO=1 apt-get -y install x"));
+        assertTrue(BabyInterruptedRunStore.isPackageCommand("yes | pkg install -y x"));
+        assertTrue(BabyInterruptedRunStore.isPackageCommand("\"$PREFIX/bin/pkg\" install x"));
+        assertTrue(BabyInterruptedRunStore.isPackageCommand("python3 -m pip install x"));
+        assertTrue(BabyInterruptedRunStore.isPackageCommand(
+            "command -v node >/dev/null 2>&1 || pkg install -y nodejs-lts"));
+        assertTrue(BabyInterruptedRunStore.isPackageCommand(BabyInterruptedRunStore.REPAIR_COMMAND));
     }
 
     // ---- registry --------------------------------------------------------------

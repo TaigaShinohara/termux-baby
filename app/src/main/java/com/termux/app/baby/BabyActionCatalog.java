@@ -667,17 +667,77 @@ public final class BabyActionCatalog {
      * Swaps the fixed Japanese placeholder words in catalog-built teaching
      * strings ({@code mkdir -p -- 名前}, {@code print(式)}) for the words of
      * the current UI language, so the English UI never shows Japanese in a
-     * command the user is told to learn. Text without placeholders is
-     * returned unchanged.
+     * command the user is told to learn.
+     *
+     * <p>Only the exact placeholder tokens are replaced: the standalone word
+     * {@code 名前} / {@code 式} outside any quotes, and the {@code 式} of the
+     * fixed calculator form {@code print(式)}. A word that merely contains
+     * those characters ({@code 公式メモ}, {@code 名前リスト}) and anything
+     * inside quotes (where {@link #shellQuote} puts every typed value) is
+     * left exactly as it is, so this is safe to call on text that may hold
+     * user input.</p>
      */
     @NonNull
     public static String localizePlaceholders(@NonNull Context context, @NonNull String text) {
         if (!text.contains(JA_PLACEHOLDER_NAME) && !text.contains(JA_PLACEHOLDER_EXPR)) {
             return text;
         }
-        return text
-            .replace(JA_PLACEHOLDER_NAME, context.getString(R.string.baby_placeholder_name))
-            .replace(JA_PLACEHOLDER_EXPR, context.getString(R.string.baby_placeholder_expr));
+        return localizePlaceholders(
+            text,
+            context.getString(R.string.baby_placeholder_name),
+            context.getString(R.string.baby_placeholder_expr));
+    }
+
+    /** The context-free core of {@link #localizePlaceholders(Context, String)}. */
+    @NonNull
+    static String localizePlaceholders(
+        @NonNull String text, @NonNull String name, @NonNull String expr) {
+        if (!text.contains(JA_PLACEHOLDER_NAME) && !text.contains(JA_PLACEHOLDER_EXPR)) {
+            return text;
+        }
+        // The fixed calculator teaching forms.
+        if (text.equals(PYTHON_CALC_DISPLAY_FORM)
+            || text.equals("'print(" + JA_PLACEHOLDER_EXPR + ")'")
+            || text.equals("print(" + JA_PLACEHOLDER_EXPR + ")")) {
+            return text.replace(JA_PLACEHOLDER_EXPR, expr);
+        }
+        StringBuilder out = new StringBuilder(text.length() + 16);
+        boolean inSingle = false;
+        boolean inDouble = false;
+        int i = 0;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == '\\' && !inSingle && i + 1 < text.length()) {
+                // An escaped character (the \' of '\'' in a quoted value) is literal.
+                out.append(c).append(text.charAt(i + 1));
+                i += 2;
+                continue;
+            }
+            if (c == '\'' && !inDouble) inSingle = !inSingle;
+            else if (c == '"' && !inSingle) inDouble = !inDouble;
+            if (!inSingle && !inDouble) {
+                String token = null;
+                if (text.startsWith(JA_PLACEHOLDER_NAME, i)) token = JA_PLACEHOLDER_NAME;
+                else if (text.startsWith(JA_PLACEHOLDER_EXPR, i)) token = JA_PLACEHOLDER_EXPR;
+                if (token != null) {
+                    int end = i + token.length();
+                    boolean startsWord = i == 0 || !isWordChar(text.codePointBefore(i));
+                    boolean endsWord = end >= text.length() || !isWordChar(text.codePointAt(end));
+                    if (startsWord && endsWord) {
+                        out.append(token.equals(JA_PLACEHOLDER_NAME) ? name : expr);
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static boolean isWordChar(int codePoint) {
+        return Character.isLetterOrDigit(codePoint) || codePoint == '_';
     }
 
     /**
@@ -928,7 +988,7 @@ public final class BabyActionCatalog {
     // ---------------------------------------------------------------------
 
     private static final java.util.regex.Pattern SEGMENT_SEPARATOR =
-        java.util.regex.Pattern.compile("\\|\\||&&|;|\\||(?<![<>&])&(?![>&])");
+        java.util.regex.Pattern.compile("\\|&|\\|\\||&&|;|\\||(?<![<>&])&(?![>&])");
     private static final java.util.regex.Pattern BRACE_LIST =
         java.util.regex.Pattern.compile("(?<!\\$)\\{([^{}]*,[^{}]*)\\}");
     private static final java.util.Set<String> PACKAGE_MANAGERS = new java.util.HashSet<>(
@@ -938,6 +998,38 @@ public final class BabyActionCatalog {
             "auto-remove", "autopurge", "un", "unlink"));
     private static final java.util.Set<String> SHELLS = new java.util.HashSet<>(
         Arrays.asList("sh", "bash", "zsh", "dash", "ash", "ksh", "busybox"));
+    /**
+     * Commands that run another command given as their arguments. The danger
+     * check looks through them ({@code env sh}, {@code nohup bash},
+     * {@code xargs -0 sh -c}, ...) to the command that really runs.
+     */
+    private static final java.util.Set<String> WRAPPERS = new java.util.HashSet<>(
+        Arrays.asList("env", "command", "builtin", "exec", "nohup", "nice", "ionice", "time",
+            "timeout", "stdbuf", "xargs", "busybox", "setsid", "sudo", "doas", "unbuffer",
+            "fakeroot", "watch", "flock", "chroot", "proot", "termux-chroot", "nocorrect",
+            "noglob", "coproc", "then", "else", "elif", "do", "if", "while", "until", "!",
+            "taskset", "chrt", "strace", "ltrace", "script"));
+    /** Shells and shell-like programs that run text given to them. */
+    private static final java.util.Set<String> SHELL_LIKE = new java.util.HashSet<>(
+        Arrays.asList("sh", "bash", "zsh", "dash", "ash", "ksh", "busybox", "su", "tsu",
+            "fish", "csh", "tcsh", "mksh", "rbash", "login", "source", ".", "eval"));
+    private static final java.util.regex.Pattern INTERPRETER =
+        java.util.regex.Pattern.compile(
+            "(python[0-9.]*|pypy[0-9.]*|perl[0-9.]*|ruby[0-9.]*|php[0-9.]*|node|nodejs|deno|bun"
+                + "|lua[0-9.]*|luajit|tclsh|rscript|julia|guile)");
+    /** Words that, inside interpreter code, run or delete things. */
+    private static final java.util.regex.Pattern RISKY_INTERPRETER_CODE =
+        java.util.regex.Pattern.compile(
+            "rmtree|unlink|\\.remove|rmdir|\\.system|popen|subprocess|__import__|exec\\(|eval\\("
+                + "|child_process|execsync|spawn|`|fs\\.|file\\.delete|os\\.execute");
+    private static final java.util.Set<String> DOWNLOADERS = new java.util.HashSet<>(
+        Arrays.asList("curl", "wget", "aria2c", "scp", "rsync", "ftp", "tftp", "nc", "ncat",
+            "socat"));
+    private static final int MAX_ASSESSED_LENGTH = 20000;
+    private static final java.util.Set<String> PROOT_DESTRUCTIVE = new java.util.HashSet<>(
+        Arrays.asList("remove", "reset", "clear-cache", "rm", "uninstall", "delete"));
+    private static final java.util.Set<String> GIT_DESTRUCTIVE = new java.util.HashSet<>(
+        Arrays.asList("clean", "gc", "prune"));
     private static final java.util.Set<String> RECURSIVE_OWNERSHIP_COMMANDS =
         new java.util.HashSet<>(Arrays.asList("chmod", "chown", "chgrp"));
 
@@ -1162,14 +1254,57 @@ public final class BabyActionCatalog {
         return null;
     }
 
-    private static boolean harmlessRedirectTarget(@Nullable String target) {
-        if (target == null || target.isEmpty()) return true;
-        if (target.equals("/dev/null") || target.equals("/dev/stdout")
-            || target.equals("/dev/stderr")) {
+    private static final String TERMUX_HOME = "/data/data/com.termux/files/home";
+
+    /**
+     * Whether writing to {@code target} (already lower-cased and de-quoted)
+     * could hurt: hidden files and folders (dotfiles such as
+     * {@code ~/.bashrc}), anything under {@code $PREFIX} or the system,
+     * shared storage, devices, paths that climb out with {@code ..}, and
+     * anything whose real path depends on a variable or a wildcard. A plain
+     * file in the home folder ({@code out.txt}, {@code notes/log.txt}) is
+     * ordinary work and not sensitive.
+     */
+    static boolean isSensitiveWriteTarget(@NonNull String target) {
+        String t = target.trim();
+        if (t.isEmpty()) return false;
+        // Variable-based homes are fine; every other variable hides the real path.
+        if (t.startsWith("${home}/")) t = "~/" + t.substring(8);
+        else if (t.startsWith("$home/")) t = "~/" + t.substring(6);
+        if (t.indexOf('$') >= 0 || t.indexOf('`') >= 0 || t.indexOf('*') >= 0
+            || t.indexOf('?') >= 0 || t.indexOf('[') >= 0 || t.indexOf('(') >= 0) {
             return true;
         }
+        if (t.equals("~") || t.equals("/")) return true;
+        if (t.startsWith("~/")) t = t.substring(2);
+        else if (t.startsWith("~")) return true;
+        else if (t.startsWith(TERMUX_HOME + "/")) t = t.substring(TERMUX_HOME.length() + 1);
+        else if (t.startsWith("/")) return true;
+        for (String part : t.split("/+")) {
+            if (part.isEmpty() || part.equals(".")) continue;
+            if (part.equals("..") || part.startsWith(".")) return true;
+        }
+        String first = t.replaceFirst("^(\\./|/)+", "");
+        int slash = first.indexOf('/');
+        String top = slash >= 0 ? first.substring(0, slash) : first;
+        // ~/storage is the doorway to the phone's shared storage.
+        return top.equals("storage");
+    }
+
+    /** The danger label for a redirect, or null when it only writes somewhere harmless. */
+    @Nullable
+    private static String redirectDanger(@NonNull String token, @Nullable String target) {
+        if (target == null || target.isEmpty()) return null;
+        if (target.equals("/dev/null") || target.equals("/dev/stdout")
+            || target.equals("/dev/stderr") || target.equals("/dev/tty")) {
+            return null;
+        }
         // >&1 / 2>&1 / >&- duplicate or close a descriptor; >&file writes a file.
-        return target.startsWith("&") && target.substring(1).matches("\\d+|-");
+        if (target.startsWith("&") && target.substring(1).matches("\\d+|-")) return null;
+        // `>&file` / `&>file` write a file like `>file`; strip the extra marker.
+        String path = target.startsWith("&") ? target.substring(1) : target;
+        if (isSensitiveWriteTarget(path)) return "> " + path;
+        return null;
     }
 
     /** {@code x=rm} / {@code x=/bin/rm} / {@code x='rm'} → the variable name. */
@@ -1250,6 +1385,8 @@ public final class BabyActionCatalog {
     ) {
         if (command == null || command.trim().isEmpty()) return null;
         if (isVettedCatalogCommand(command) || isPythonCalcTemplate(command.trim())) return null;
+        // A wall of text cannot be read reliably: ask.
+        if (command.length() > MAX_ASSESSED_LENGTH) return "very long command";
         String skeleton = templateSkeleton(command);
         String subject = skeleton != null ? skeleton : command;
         try {
@@ -1274,10 +1411,11 @@ public final class BabyActionCatalog {
             String token = words.get(i);
             String target = redirectTarget(token);
             if (target != null) {
-                if (target.isEmpty() && i + 1 < words.size()) target = words.get(i + 1);
-                if (!harmlessRedirectTarget(target)) {
-                    return "> " + target;
+                if ((target.isEmpty() || target.equals("&")) && i + 1 < words.size()) {
+                    target = words.get(i + 1);
                 }
+                String redirect = redirectDanger(token, target);
+                if (redirect != null) return redirect;
             }
             String name = assignmentName(token);
             if (name != null) {
@@ -1318,6 +1456,74 @@ public final class BabyActionCatalog {
         return structuralDanger(command, deq);
     }
 
+    /** True for a redirection operator word such as {@code 2>}, {@code >>file}, {@code <}. */
+    private static boolean isRedirectWord(@NonNull String w) {
+        return w.matches("(\\d*|&)(>>?|<<?<?|>&|<&)\\S*");
+    }
+
+    /** A redirection operator with no target attached ({@code >}, {@code 2>>}, {@code <}). */
+    private static boolean isBareRedirect(@NonNull String w) {
+        return w.matches("(\\d*|&)(>>?|<<?<?|>&|<&)");
+    }
+
+    /**
+     * Index of the word that really runs, looking through wrappers
+     * ({@code env}, {@code nohup}, {@code xargs}, {@code timeout} ...),
+     * leading assignments and redirections. Returns {@code w.size()} when
+     * nothing runs. {@code wrapperOut[0]} gets the index of the first
+     * wrapper word, or -1. Option values are not parsed (that differs per
+     * tool); {@link #structuralDanger} therefore also looks at every later
+     * word of a wrapped command.
+     */
+    private static int effectiveCommandIndex(@NonNull List<String> w, @NonNull int[] wrapperOut) {
+        int idx = 0;
+        wrapperOut[0] = -1;
+        for (int guard = 0; guard < 64 && idx < w.size(); guard++) {
+            String word = w.get(idx);
+            if (assignmentName(word) != null) {
+                idx++;
+                continue;
+            }
+            if (isRedirectWord(word)) {
+                idx += isBareRedirect(word) ? 2 : 1;
+                continue;
+            }
+            if (!WRAPPERS.contains(baseName(word))) return idx;
+            if (wrapperOut[0] < 0) wrapperOut[0] = idx;
+            idx++;
+            while (idx < w.size()) {
+                String arg = w.get(idx);
+                if (arg.equals("--")) {
+                    idx++;
+                    break;
+                }
+                if ((arg.startsWith("-") && arg.length() > 1) || assignmentName(arg) != null
+                    || arg.matches("[0-9.]+[smhd]?")) {
+                    idx++;
+                } else if (isRedirectWord(arg)) {
+                    idx += isBareRedirect(arg) ? 2 : 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        return idx;
+    }
+
+    private static boolean isShellLike(@NonNull String cmd) {
+        return SHELLS.contains(cmd) || SHELL_LIKE.contains(cmd);
+    }
+
+    private static boolean isInterpreter(@NonNull String cmd) {
+        return INTERPRETER.matcher(cmd).matches();
+    }
+
+    /** Commands the wrapper scan looks for among the words after a wrapper. */
+    private static boolean isInterestingCommand(@NonNull String cmd) {
+        return isShellLike(cmd) || isInterpreter(cmd) || cmd.equals("termux-reset")
+            || cmd.equals("alias") || cmd.equals("proot-distro") || cmd.equals("git");
+    }
+
     /** Dangers that do not depend on the user's pattern list. */
     @Nullable
     private static String structuralDanger(@NonNull String original, @NonNull String deq) {
@@ -1326,35 +1532,153 @@ public final class BabyActionCatalog {
         // ANSI-C / locale quoting and $IFS can spell any word.
         if (lowerRaw.contains("$'") || lowerRaw.contains("$\"")) return "$'...'";
         if (deq.contains("${ifs") || deq.contains("$ifs")) return "$IFS";
+        // `>(cmd)` hands output to a command the check cannot see.
+        if (deq.contains(">(")) return ">(...)";
 
+        // Pass A: how a command starts, before substitutions are flattened.
         for (Segment segment : segments(deq)) {
             List<String> w = segment.words;
-            int idx = 0;
-            while (idx < w.size() && assignmentName(w.get(idx)) != null) idx++;
+            int[] wrapperAt = new int[1];
+            int idx = effectiveCommandIndex(w, wrapperAt);
             if (idx >= w.size()) continue;
             String first = w.get(idx);
             String cmd = baseName(first);
-
             if (first.startsWith("$(") || first.startsWith("`")) {
                 return "command from substitution";
             }
             if (cmd.indexOf('*') >= 0 || cmd.indexOf('?') >= 0 || cmd.indexOf('[') >= 0) {
                 return "wildcard command";
             }
-            if ("|".equals(segment.separatorBefore) && SHELLS.contains(cmd)) {
-                return "| " + cmd;
+            // ll() { rm -rf ~; } defines a command the check cannot follow later.
+            if (cmd.equals("function") || cmd.endsWith("()")
+                || (idx + 1 < w.size() && w.get(idx + 1).startsWith("()"))) {
+                return "function definition";
             }
-            boolean dynamic = false;
-            boolean dashC = false;
-            for (int i = idx + 1; i < w.size(); i++) {
-                String arg = w.get(i);
-                if (arg.contains("$") || arg.contains("`")) dynamic = true;
-                if (arg.startsWith("-") && !arg.startsWith("--") && arg.indexOf('c') > 0) {
-                    dashC = true;
+            // bash <(curl ...), source <(curl ...), . <(curl ...)
+            if (isShellLike(cmd) || isInterpreter(cmd)) {
+                for (int i = idx + 1; i < w.size(); i++) {
+                    if (w.get(i).startsWith("<(")) return cmd + " <(...)";
                 }
             }
-            if (cmd.equals("eval") && (dynamic || w.size() == idx + 1)) return "eval";
-            if (SHELLS.contains(cmd) && dashC && dynamic) return cmd + " -c";
+        }
+
+        // Pass B: what really runs, after looking through wrappers.
+        boolean downloaded = false;
+        // Substitutions become a visible "$subst" word, so an argument built by one still
+        // counts as dynamic text.
+        String flatB = deq.replace("$(", " $subst ").replace("`", " $subst ")
+            .replace('(', ' ').replace(')', ' ');
+        for (Segment segment : segments(flatB)) {
+            List<String> w = new ArrayList<>();
+            for (String word : segment.words) {
+                if (!word.equals("{") && !word.equals("}")) w.add(word);
+            }
+            if (w.isEmpty()) continue;
+            boolean piped = "|".equals(segment.separatorBefore) || "|&".equals(segment.separatorBefore);
+            for (int i = 0; i + 1 < w.size(); i++) {
+                // env -S "sh -c ..." splits a string into a command.
+                if (baseName(w.get(i)).equals("env")
+                    && (w.get(i + 1).startsWith("-s") || w.get(i + 1).startsWith("--split"))) {
+                    return "env -S";
+                }
+            }
+            int[] wrapperAt = new int[1];
+            int idx = effectiveCommandIndex(w, wrapperAt);
+            boolean wrapped = wrapperAt[0] >= 0;
+            // Candidate commands: the effective one, plus (behind a wrapper) every later
+            // word that names something we watch, because option values are not parsed.
+            List<Integer> candidates = new ArrayList<>();
+            if (idx < w.size()) {
+                candidates.add(idx);
+            } else if (wrapped) {
+                candidates.add(wrapperAt[0]);
+            }
+            if (wrapped) {
+                for (int i = wrapperAt[0] + 1; i < w.size(); i++) {
+                    if (i != idx && isInterestingCommand(baseName(w.get(i)))) candidates.add(i);
+                }
+            }
+            boolean sawDownloader = false;
+            for (int ci : candidates) {
+                String commandWord = w.get(ci);
+                String cmd = baseName(commandWord);
+                if (cmd.isEmpty()) continue;
+                // A variable or backtick inside the command word spells any command.
+                // (A whole-word $x is judged by the assigned-value tracking above.)
+                boolean dynamicWord = cmd.indexOf('$') >= 0 || cmd.indexOf('`') >= 0
+                    || (commandWord.indexOf('$') >= 0 && commandWord.indexOf('/') < 0);
+                if (dynamicWord && simpleExpansionName(commandWord) == null) {
+                    return "command from variable";
+                }
+                if (cmd.equals("alias")) return "alias";
+                if (cmd.equals("termux-reset")) return "termux-reset";
+                boolean shellLike = isShellLike(cmd);
+                boolean interpreter = isInterpreter(cmd);
+                List<String> args = w.subList(Math.min(ci + 1, w.size()), w.size());
+
+                // Anything piped into a shell, or an interpreter that reads code from stdin.
+                if (piped && shellLike) return "| " + cmd;
+                if (piped && interpreter) {
+                    boolean hasScript = false;
+                    for (String arg : args) {
+                        if (arg.equals("-")) {
+                            hasScript = false;
+                            break;
+                        }
+                        if (!arg.startsWith("-") && !isRedirectWord(arg)) hasScript = true;
+                        if (arg.equals("-c") || arg.equals("-e") || arg.equals("-m")) hasScript = true;
+                    }
+                    if (!hasScript) return "| " + cmd;
+                }
+
+                boolean dynamic = false;
+                boolean dashC = false;
+                boolean heredoc = false;
+                StringBuilder code = new StringBuilder();
+                for (String arg : args) {
+                    if (arg.contains("$") || arg.contains("`")) dynamic = true;
+                    if (arg.startsWith("<<")) heredoc = true;
+                    if (arg.startsWith("-") && !arg.startsWith("--")
+                        && (arg.indexOf('c') > 0 || arg.indexOf('e') > 0)) {
+                        dashC = true;
+                    }
+                    if (arg.equals("--command")) dashC = true;
+                    code.append(arg).append(' ');
+                }
+                if (cmd.equals("eval") && (dynamic || args.isEmpty())) return "eval";
+                if ((shellLike || interpreter) && dashC && dynamic) return cmd + " -c";
+                // A here-document's body is on the following lines (split off above), so look at all of it.
+                if (shellLike && heredoc && (dynamic || deq.indexOf('$') >= 0
+                    || deq.indexOf('`') >= 0)) {
+                    return cmd + " <<";
+                }
+                // The code may hold ";" (which split it into segments), so judge the whole line.
+                if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(deq).find()) {
+                    return cmd + " code";
+                }
+                if (cmd.equals("proot-distro") && !args.isEmpty()
+                    && PROOT_DESTRUCTIVE.contains(args.get(0))) {
+                    return "proot-distro " + args.get(0);
+                }
+                if (cmd.equals("git") && !args.isEmpty()) {
+                    String verb = args.get(0);
+                    if (GIT_DESTRUCTIVE.contains(verb)
+                        || (verb.equals("reset") && args.contains("--hard"))
+                        || (verb.equals("push") && (args.contains("--force") || args.contains("-f")
+                            || args.contains("--force-with-lease")))) {
+                        return "git " + verb;
+                    }
+                }
+                if (DOWNLOADERS.contains(cmd)) sawDownloader = true;
+                // Download first, run it later in the same command line.
+                else if (downloaded && !piped && (shellLike || interpreter) && !cmd.equals("eval")) {
+                    return "download, then " + cmd;
+                }
+            }
+            if (sawDownloader) downloaded = true;
+            if (idx < w.size() && DOWNLOADERS.contains(baseName(w.get(idx)))) downloaded = true;
+
+            String cmd = idx < w.size() ? baseName(w.get(idx)) : "";
             if (RECURSIVE_OWNERSHIP_COMMANDS.contains(cmd)) {
                 for (int i = idx + 1; i < w.size(); i++) {
                     String arg = w.get(i);
@@ -1366,7 +1690,7 @@ public final class BabyActionCatalog {
             }
             // Package removal: the verb is the first non-option word after
             // the package manager (pkg -y remove x, apt-get -y purge x).
-            for (int i = idx; i < w.size(); i++) {
+            for (int i = Math.min(idx, w.size()); i < w.size(); i++) {
                 String manager = baseName(w.get(i));
                 if (!PACKAGE_MANAGERS.contains(manager)) continue;
                 for (int j = i + 1; j < w.size(); j++) {
