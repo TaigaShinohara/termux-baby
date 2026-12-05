@@ -1559,7 +1559,7 @@ public final class BabyActionCatalog {
         String skeleton = templateSkeleton(command);
         String subject = skeleton != null ? skeleton : command;
         try {
-            return assessDangerNormalized(subject, patterns);
+            return assessDangerNormalized(subject, patterns, 0);
         } catch (RuntimeException e) {
             // Fail safe: a command this check cannot parse is asked about.
             return "unreadable command";
@@ -1569,9 +1569,11 @@ public final class BabyActionCatalog {
     @Nullable
     private static String assessDangerNormalized(
         @NonNull String command,
-        @NonNull java.util.List<String> patterns
+        @NonNull java.util.List<String> patterns,
+        int depth
     ) {
-        String deq = dequote(command);
+        if (depth > MAX_PAYLOAD_DEPTH) return "nested command";
+        String deq = dequote(maskQuoted(command));
         if (deq.replaceAll("\\s+", "").contains(":(){")) return ":(){";
         String clean = flattenSubstitutions(deq);
         List<String> words = shellWords(clean);
