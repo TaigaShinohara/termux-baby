@@ -148,7 +148,11 @@ public class TermuxInstallerFlowTest {
         TermuxInstaller.startInstall(second.get(), secondDone::incrementAndGet, false);
 
         work.countDown();
-        awaitMain(() -> ShadowAlertDialog.getLatestAlertDialog() != null);
+        // ProgressDialog is an AlertDialog too: wait for the real error dialog.
+        awaitMain(() -> {
+            AlertDialog latest = ShadowAlertDialog.getLatestAlertDialog();
+            return latest != null && latest.isShowing() && !(latest instanceof android.app.ProgressDialog);
+        });
 
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue(dialog.isShowing());
@@ -185,6 +189,7 @@ public class TermuxInstallerFlowTest {
         ActivityController<BabyOnboardingActivity> second = host();
         AtomicInteger secondDone = new AtomicInteger();
         awaitMain(() -> TermuxInstaller.consumePendingFailure(second.get(), secondDone::incrementAndGet));
+        ShadowLooper.idleMainLooper();
 
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(dialog);
