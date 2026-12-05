@@ -49,10 +49,21 @@ public class TermuxActivityBootstrapWiringTest {
         TermuxInstaller.resetForTesting();
     }
 
+    /** Idles the main looper and surfaces the real stack of a failing posted task in the CI log. */
+    private static void idle() {
+        try {
+            ShadowLooper.idleMainLooper();
+        } catch (RuntimeException e) {
+            java.io.StringWriter trace = new java.io.StringWriter();
+            e.printStackTrace(new java.io.PrintWriter(trace));
+            throw new AssertionError("a posted task threw: " + trace, e);
+        }
+    }
+
     private static void awaitMain(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
-            ShadowLooper.idleMainLooper();
+            idle();
             if (condition.getAsBoolean()) return;
             Thread.sleep(10);
         }
@@ -122,7 +133,7 @@ public class TermuxActivityBootstrapWiringTest {
             e.printStackTrace(new java.io.PrintWriter(trace));
             throw new AssertionError("onServiceConnected threw: " + trace, e);
         }
-        ShadowLooper.idleMainLooper();
+        idle();
 
         assertTrue("the activity waits for the install", getBooleanField(activity, "mIsBootstrapSetupRunning"));
         assertEquals("it joined instead of starting a second install", 1, workCalls.get());
