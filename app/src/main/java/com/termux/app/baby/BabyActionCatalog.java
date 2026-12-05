@@ -1027,7 +1027,7 @@ public final class BabyActionCatalog {
                 // The check runs on text whose parentheses are already blanked, so a
                 // call is matched by its name followed by optional space.
                 + "|\\bsystem\\b|rmsync|rmdirsync|unlinksync|\\bshutil\\b|shell_exec|passthru"
-                + "|proc_open|pcntl_exec|\\bexec\\b|\\beval\\b|fileutils|rm_rf|rm_r\\b");
+                + "|proc_open|pcntl_exec|\\bexec\\b|\\bexec[lv][a-z]*\\b|\\beval\\b|fileutils|rm_rf|rm_r\\b");
     private static final java.util.Set<String> DOWNLOADERS = new java.util.HashSet<>(
         Arrays.asList("curl", "wget", "aria2c", "scp", "rsync", "ftp", "tftp", "nc", "ncat",
             "socat"));
@@ -1205,51 +1205,512 @@ public final class BabyActionCatalog {
      * what is inside it. An unterminated quote is left alone too (fail
      * safe). Commands that run text (shells, wrappers, {@code trap}) get the
      * unmasked text assessed again, see {@link #unmask}.
+     *
+     * <p>Round 4: this is now the output of a real shell lexer ({@link #lex}):
+     * comments end at the newline and do not open quotes, and here-document
+     * bodies are taken out of the command line.</p>
      */
     @NonNull
     static String maskQuoted(@NonNull String raw) {
-        StringBuilder out = new StringBuilder(raw.length());
+        return lex(raw).text.toString();
+    }
+
+    /** One word of a simple command, as the shell would see it after quote removal. */
+    static final class Word {
+        /** Quotes and escapes removed; expansions are left as written. */
+        final String value;
+        /** Holds an expansion the shell evaluates: {@code $x}, {@code ${x}}, {@code $(..)}, a backtick. */
+        final boolean live;
+        final boolean quoted;
+        /** Has an unquoted wildcard. */
+        final boolean glob;
+        /** A redirection operator such as {@code >>}, {@code 2>}, {@code <<}, {@code <>}. */
+        final boolean redirect;
+
+        Word(String value, boolean live, boolean quoted, boolean glob, boolean redirect) {
+            this.value = value;
+            this.live = live;
+            this.quoted = quoted;
+            this.glob = glob;
+            this.redirect = redirect;
+        }
+    }
+
+    /** One simple command of the top-level command line. */
+    static final class Cmd {
+        /** The separator before it: "", ";", "&&", "||", "|", "|&", "&" or "\n". */
+        final String sep;
+        final List<Word> words;
+
+        Cmd(String sep, List<Word> words) {
+            this.sep = sep;
+            this.words = words;
+        }
+    }
+
+    /** Result of {@link #lex}. */
+    static final class Lexed {
+        /** Comments and here-document bodies removed, quoted operators masked. */
+        final StringBuilder text = new StringBuilder();
+        final List<Cmd> commands = new ArrayList<>();
+        /** Texts a shell will run as commands of their own (here-document bodies fed to a shell). */
+        final List<String> nested = new ArrayList<>();
+        /** Contents of {@code $(...)}, backticks and {@code <(...)}. */
+        final List<String> substitutions = new ArrayList<>();
+        /** The lexer could not read the line safely (open quote, odd construct). */
+        boolean uncertain;
+        /** More than one command line (a newline between commands). */
+        boolean multiline;
+        boolean processSubstitution;
+        boolean grouping;
+    }
+
+    private static final class Frame {
+        final char kind; // 'T' top, 'D' double quote, 'S' $( ... ), 'B' backtick
+        final int outStart;
+        final int rawStart;
+        boolean live;
+
+        Frame(char kind, int outStart, int rawStart) {
+            this.kind = kind;
+            this.outStart = outStart;
+            this.rawStart = rawStart;
+        }
+    }
+
+    private static final class PendingHeredoc {
+        final String delimiter;
+        final boolean quoted;
+        final boolean stripTabs;
+        final String receiver;
+
+        PendingHeredoc(String delimiter, boolean quoted, boolean stripTabs, String receiver) {
+            this.delimiter = delimiter;
+            this.quoted = quoted;
+            this.stripTabs = stripTabs;
+            this.receiver = receiver;
+        }
+    }
+
+    /** Programs that only read a here-document as data. */
+    private static final java.util.Set<String> DATA_READERS = new java.util.HashSet<>(
+        Arrays.asList("cat", "grep", "wc", "sort", "uniq", "head", "tail", "cut", "tr", "nl",
+            "tac", "fold", "less", "more", "base64", "fgrep", "egrep"));
+
+    private static boolean isWordStartBoundary(@NonNull String raw, int i) {
+        if (i == 0) return true;
+        char p = raw.charAt(i - 1);
+        return p == ' ' || p == '\t' || p == '\n' || p == '\r' || p == ';' || p == '&'
+            || p == '|' || p == '(';
+    }
+
+    /**
+     * Lexes a command line the way a POSIX shell reads it, as far as the danger
+     * check needs: quotes (single, double, nested {@code $(...)}), comments
+     * (a {@code #} at the start of a word, outside quotes), here-documents,
+     * simple-command words and separators. Anything it cannot read with
+     * certainty sets {@link Lexed#uncertain}, which makes the gate ask.
+     */
+    @NonNull
+    static Lexed lex(@NonNull String raw) {
+        Lexed lx = new Lexed();
+        StringBuilder out = lx.text;
+        java.util.ArrayDeque<Frame> st = new java.util.ArrayDeque<>();
+        st.push(new Frame('T', 0, 0));
+        StringBuilder wv = new StringBuilder();
+        boolean wStarted = false, wLive = false, wQuoted = false, wGlob = false;
+        List<Word> cur = new ArrayList<>();
+        String sepBefore = "";
+        List<PendingHeredoc> pending = new ArrayList<>();
         int n = raw.length();
         int i = 0;
         while (i < n) {
+            Frame f = st.peek();
             char c = raw.charAt(i);
-            if (c == '\\' && i + 1 < n) {
-                out.append(c).append(raw.charAt(i + 1));
-                i += 2;
+            boolean top = st.size() == 1;
+            // Words are tracked while at the top level or inside a double quote that sits there.
+            boolean tokenLevel = top || (st.size() == 2 && f.kind == 'D');
+            if (c == '\\') {
+                if (i + 1 < n) {
+                    char d = raw.charAt(i + 1);
+                    if (d == '\n') { // line continuation
+                        i += 2;
+                        continue;
+                    }
+                    out.append(c).append(d);
+                    if (f.kind != 'D' || d == '$' || d == '`' || d == '"' || d == '\\') wv.append(d);
+                    else wv.append(c).append(d);
+                    wStarted = true;
+                    wQuoted = true;
+                    i += 2;
+                } else {
+                    out.append(c);
+                    i++;
+                }
                 continue;
             }
-            if (c != '\'' && c != '"') {
+            if (f.kind == 'D') {
+                if (c == '"') {
+                    st.pop();
+                    String body = out.substring(f.outStart + 1);
+                    out.setLength(f.outStart + 1);
+                    out.append(f.live ? body : maskOperators(body, false));
+                    out.append('"');
+                    i++;
+                    continue;
+                }
+                if (c == '$' && i + 1 < n && raw.charAt(i + 1) == '(') {
+                    f.live = true;
+                    st.push(new Frame('S', out.length(), i + 2));
+                    out.append("$(");
+                    wv.append("$(");
+                    wLive = true;
+                    i += 2;
+                    continue;
+                }
+                if (c == '`') {
+                    f.live = true;
+                    st.push(new Frame('B', out.length(), i + 1));
+                    out.append(c);
+                    wv.append(c);
+                    wLive = true;
+                    i++;
+                    continue;
+                }
+                if (c == '$') wLive = true;
                 out.append(c);
+                wv.append(c);
                 i++;
                 continue;
             }
-            int end = -1;
-            for (int j = i + 1; j < n; j++) {
-                char d = raw.charAt(j);
-                if (c == '"' && d == '\\') {
-                    j++;
-                } else if (d == c) {
-                    end = j;
+            // Top level, or inside $( ... ) / backticks (nested: no tokenizing).
+            switch (c) {
+                case ' ':
+                case '\t':
+                case '\r':
+                    if (top) {
+                        if (wStarted) {
+                            cur.add(new Word(wv.toString(), wLive, wQuoted, wGlob, false));
+                            wv.setLength(0);
+                            wStarted = wLive = wQuoted = wGlob = false;
+                        }
+                    } else {
+                        wv.append(c);
+                    }
+                    out.append(c);
+                    i++;
+                    continue;
+                case '\n':
+                    if (top) {
+                        if (wStarted) {
+                            cur.add(new Word(wv.toString(), wLive, wQuoted, wGlob, false));
+                            wv.setLength(0);
+                            wStarted = wLive = wQuoted = wGlob = false;
+                        }
+                        if (!cur.isEmpty()) {
+                            lx.commands.add(new Cmd(sepBefore, cur));
+                            cur = new ArrayList<>();
+                        }
+                        sepBefore = "\n";
+                        out.append('\n');
+                        i++;
+                        if (!pending.isEmpty()) {
+                            i = readHeredocBodies(raw, i, pending, lx);
+                            pending.clear();
+                        }
+                        continue;
+                    }
+                    wv.append(c);
+                    out.append(c);
+                    i++;
+                    continue;
+                case ';':
+                case '|':
+                case '&':
+                    if (top) {
+                        int len = 1;
+                        if (i + 1 < n) {
+                            char d = raw.charAt(i + 1);
+                            if ((c == '&' && d == '&') || (c == '|' && (d == '|' || d == '&'))
+                                || (c == ';' && d == ';')) len = 2;
+                        }
+                        if (c == '&' && len == 1 && i + 1 < n && raw.charAt(i + 1) == '>') {
+                            // &> / &>> redirect, handled with the redirect operators below
+                            break;
+                        }
+                        if (wStarted) {
+                            cur.add(new Word(wv.toString(), wLive, wQuoted, wGlob, false));
+                            wv.setLength(0);
+                            wStarted = wLive = wQuoted = wGlob = false;
+                        }
+                        String sep = raw.substring(i, i + len);
+                        if (!cur.isEmpty()) {
+                            lx.commands.add(new Cmd(sepBefore, cur));
+                            cur = new ArrayList<>();
+                        }
+                        sepBefore = sep;
+                        out.append(sep);
+                        i += len;
+                        continue;
+                    }
+                    wv.append(c);
+                    out.append(c);
+                    i++;
+                    continue;
+                case '#':
+                    if (!wStarted && isWordStartBoundary(raw, i)) {
+                        if (top) {
+                            while (i < n && raw.charAt(i) != '\n') i++;
+                            continue;
+                        }
+                        lx.uncertain = true; // a comment inside a substitution
+                    }
+                    wStarted = true;
+                    out.append(c);
+                    wv.append(c);
+                    i++;
+                    continue;
+                default:
+                    break;
+            }
+            if (c == '<' || c == '>' || (c == '&' && top)) {
+                if (c != '&' && i + 1 < n && raw.charAt(i + 1) == '(') {
+                    lx.processSubstitution = true;
+                    st.push(new Frame('S', out.length(), i + 2));
+                    out.append(c).append('(');
+                    wv.append(c).append('(');
+                    wStarted = true;
+                    wLive = true;
+                    i += 2;
+                    continue;
+                }
+                if (!top) {
+                    out.append(c);
+                    wv.append(c);
+                    i++;
+                    continue;
+                }
+                // Redirection operator, with an optional file-descriptor number before it.
+                String fd = "";
+                if (wStarted && !wQuoted && wv.toString().matches("\\d+")) {
+                    fd = wv.toString();
+                    wv.setLength(0);
+                    wStarted = wLive = wQuoted = wGlob = false;
+                } else if (wStarted) {
+                    cur.add(new Word(wv.toString(), wLive, wQuoted, wGlob, false));
+                    wv.setLength(0);
+                    wStarted = wLive = wQuoted = wGlob = false;
+                }
+                int j = i;
+                if (raw.charAt(j) == '&') j++;
+                while (j < n && (raw.charAt(j) == '<' || raw.charAt(j) == '>')) j++;
+                if (j < n && (raw.charAt(j) == '&' || raw.charAt(j) == '|') && j > i) j++;
+                if (j < n && raw.charAt(j) == '-' && raw.startsWith("<<", i)) j++;
+                String op = fd + raw.substring(i, j);
+                out.append(raw, i, j);
+                cur.add(new Word(op, false, false, false, true));
+                i = j;
+                String bare = op.replaceFirst("^\\d+", "");
+                if (bare.equals("<<") || bare.equals("<<-")) {
+                    // Here-document: read the delimiter word now, the body at the next newline.
+                    int k = i;
+                    while (k < n && (raw.charAt(k) == ' ' || raw.charAt(k) == '\t')) {
+                        out.append(raw.charAt(k));
+                        k++;
+                    }
+                    StringBuilder delim = new StringBuilder();
+                    boolean dq = false;
+                    int start = k;
+                    while (k < n) {
+                        char d = raw.charAt(k);
+                        if (d == '\'' || d == '"') {
+                            int close = raw.indexOf(d, k + 1);
+                            dq = true;
+                            if (close < 0) {
+                                lx.uncertain = true;
+                                delim.append(raw, k + 1, n);
+                                k = n;
+                                break;
+                            }
+                            delim.append(raw, k + 1, close);
+                            k = close + 1;
+                        } else if (d == '\\' && k + 1 < n) {
+                            delim.append(raw.charAt(k + 1));
+                            dq = true;
+                            k += 2;
+                        } else if (Character.isWhitespace(d) || d == ';' || d == '&' || d == '|'
+                            || d == '<' || d == '>' || d == '(' || d == ')') {
+                            break;
+                        } else {
+                            delim.append(d);
+                            k++;
+                        }
+                    }
+                    if (delim.length() == 0) lx.uncertain = true;
+                    out.append(raw, start, Math.min(k, n));
+                    cur.add(new Word(delim.toString(), false, dq, false, false));
+                    pending.add(new PendingHeredoc(delim.toString(), dq, bare.equals("<<-"),
+                        receiverOf(cur)));
+                    i = k;
+                }
+                continue;
+            }
+            if (c == '\'') {
+                int close = raw.indexOf('\'', i + 1);
+                if (close < 0) {
+                    lx.uncertain = true;
+                    out.append(raw, i, n);
+                    wv.append(raw, i + 1, n);
+                    wStarted = wQuoted = true;
+                    i = n;
+                    continue;
+                }
+                if (i > 0 && raw.charAt(i - 1) == '$') lx.uncertain = true; // $'...' ANSI-C
+                String body = raw.substring(i + 1, close);
+                out.append('\'').append(maskOperators(body, true)).append('\'');
+                wv.append(body);
+                wStarted = wQuoted = true;
+                i = close + 1;
+                continue;
+            }
+            if (c == '"') {
+                st.push(new Frame('D', out.length(), i + 1));
+                out.append('"');
+                wStarted = wQuoted = true;
+                i++;
+                continue;
+            }
+            if (c == '`') {
+                if (f.kind == 'B') {
+                    st.pop();
+                    lx.substitutions.add(raw.substring(f.rawStart, i));
+                } else {
+                    st.push(new Frame('B', out.length(), i + 1));
+                }
+                out.append(c);
+                wv.append(c);
+                wStarted = wLive = true;
+                i++;
+                continue;
+            }
+            if (c == '$') {
+                if (i + 1 < n && raw.charAt(i + 1) == '(') {
+                    st.push(new Frame('S', out.length(), i + 2));
+                    out.append("$(");
+                    wv.append("$(");
+                    wStarted = wLive = true;
+                    i += 2;
+                    continue;
+                }
+                wLive = true;
+                wStarted = true;
+                out.append(c);
+                wv.append(c);
+                i++;
+                continue;
+            }
+            if (c == ')' && f.kind == 'S') {
+                st.pop();
+                lx.substitutions.add(raw.substring(f.rawStart, i));
+                out.append(c);
+                wv.append(c);
+                i++;
+                continue;
+            }
+            if (c == '(') lx.grouping = true;
+            if (c == '*' || c == '?' || c == '[') wGlob = true;
+            wStarted = true;
+            out.append(c);
+            wv.append(c);
+            i++;
+        }
+        if (st.size() > 1) lx.uncertain = true;
+        if (wStarted) cur.add(new Word(wv.toString(), wLive, wQuoted, wGlob, false));
+        if (!cur.isEmpty()) lx.commands.add(new Cmd(sepBefore, cur));
+        lx.multiline = hasNewlineSeparator(lx.commands);
+        return lx;
+    }
+
+    private static boolean hasNewlineSeparator(@NonNull List<Cmd> commands) {
+        for (int k = 1; k < commands.size(); k++) {
+            if (commands.get(k).sep.equals("\n")) return true;
+        }
+        return false;
+    }
+
+    /** The program a here-document is fed to: the first word that is not an assignment or a redirect. */
+    @NonNull
+    private static String receiverOf(@NonNull List<Word> words) {
+        for (int k = 0; k < words.size(); k++) {
+            Word w = words.get(k);
+            if (w.redirect) {
+                k++; // its target
+                continue;
+            }
+            if (w.value.matches("[A-Za-z_][A-Za-z0-9_]*=.*")) continue;
+            return baseName(w.value).toLowerCase(Locale.US);
+        }
+        return "";
+    }
+
+    /**
+     * Reads the here-document bodies that start at {@code pos}, hands the ones a shell will run
+     * (or that expand substitutions) on as nested commands, and drops the rest.
+     * Returns the index after the last delimiter line.
+     */
+    private static int readHeredocBodies(
+        @NonNull String raw, int pos, @NonNull List<PendingHeredoc> pending, @NonNull Lexed lx) {
+        int n = raw.length();
+        int i = pos;
+        for (PendingHeredoc h : pending) {
+            StringBuilder body = new StringBuilder();
+            boolean closed = false;
+            while (i < n) {
+                int e = raw.indexOf('\n', i);
+                String line = e < 0 ? raw.substring(i) : raw.substring(i, e);
+                i = e < 0 ? n : e + 1;
+                String cmp = h.stripTabs ? line.replaceFirst("^\t+", "") : line;
+                if (cmp.equals(h.delimiter)) {
+                    closed = true;
                     break;
                 }
+                body.append(line).append('\n');
             }
-            if (end < 0) {
-                out.append(raw, i, n);
-                break;
+            if (!closed) lx.uncertain = true;
+            String text = body.toString();
+            boolean live = !h.quoted && (text.contains("$(") || text.indexOf('`') >= 0);
+            if (isShellLike(h.receiver)) {
+                lx.nested.add(text);
+            } else if (DATA_READERS.contains(h.receiver)) {
+                if (live) lx.nested.add(text);
+            } else {
+                // An interpreter, ssh, sqlite3 ... reads code or commands from the body.
+                lx.uncertain = true;
+                if (live) lx.nested.add(text);
             }
-            String body = raw.substring(i + 1, end);
-            boolean live = c == '"' && (body.contains("$(") || body.indexOf('`') >= 0);
-            out.append(c);
-            for (int k = 0; k < body.length(); k++) {
-                char d = body.charAt(k);
-                String marker = live ? null : maskLetter(d);
-                if (marker != null) out.append(MASK).append(marker);
-                else out.append(d);
-            }
-            out.append(c);
-            i = end + 1;
         }
-        return out.toString();
+        return i;
+    }
+
+    /** Replaces the shell operators in the body of a quoted string by markers. */
+    @NonNull
+    private static String maskOperators(@NonNull String body, boolean single) {
+        StringBuilder sb = null;
+        for (int k = 0; k < body.length(); k++) {
+            char d = body.charAt(k);
+            String marker = maskLetter(d);
+            if (marker == null && single) {
+                if (d == '$') marker = "d";
+                else if (d == '`') marker = "b";
+            }
+            if (marker != null) {
+                if (sb == null) sb = new StringBuilder(body.length() + 8).append(body, 0, k);
+                sb.append(MASK).append(marker);
+            } else if (sb != null) {
+                sb.append(d);
+            }
+        }
+        return sb == null ? body : sb.toString();
     }
 
     @Nullable
@@ -1276,7 +1737,8 @@ public final class BabyActionCatalog {
             if (c == MASK && i + 1 < masked.length()) {
                 char l = masked.charAt(i + 1);
                 char orig = l == 's' ? ';' : l == 'p' ? '|' : l == 'a' ? '&' : l == 'g' ? '>'
-                    : l == 'l' ? '<' : l == 'n' ? '\n' : l == 'r' ? '\r' : '\0';
+                    : l == 'l' ? '<' : l == 'n' ? '\n' : l == 'r' ? '\r' : l == 'd' ? '$'
+                    : l == 'b' ? '`' : '\0';
                 if (orig != '\0') {
                     out.append(orig);
                     i++;
@@ -1286,6 +1748,760 @@ public final class BabyActionCatalog {
             out.append(c);
         }
         return out.toString();
+    }
+
+    // ---------------------------------------------------------------------
+    // Round 4: allowlist and fail-safe analysis
+    // ---------------------------------------------------------------------
+
+    /**
+     * Shown when a command holds something the check cannot judge. Deliberately
+     * generic: a precise-sounding label that is wrong is worse than an honest one.
+     */
+    public static final String GENERIC_DANGER_LABEL =
+        "This command does things the app can't check";
+
+    /** Programs whose arguments are only files, words and harmless flags. */
+    private static final java.util.Set<String> PLAIN_PROGRAMS = new java.util.HashSet<>(
+        Arrays.asList("ls", "pwd", "cat", "less", "more", "head", "tail", "wc", "sort", "uniq",
+            "cut", "tr", "nl", "tac", "fold", "echo", "printf", "mkdir", "touch", "date", "uname",
+            "whoami", "id", "hostname", "df", "du", "free", "uptime", "ps", "which", "type",
+            "stat", "file", "tree", "clear", "history", "man", "basename", "dirname", "realpath",
+            "readlink", "true", "false", "sleep", "ping", "nano", "vim", "vi", "nvim", "micro",
+            "top", "htop", "neofetch", "termux-info", "termux-setup-storage", "unzip", "zip",
+            "export", "unset", "read", "test", "[", "[[", "]]", "cd", "ll", "la", "diff", "cmp",
+            "md5sum", "sha256sum", "sha1sum", "cal", "bc", "seq", "env", "printenv", "nproc",
+            "lscpu", "ifconfig", "ip", "termux-battery-status", "termux-clipboard-get",
+            "termux-clipboard-set", "termux-open-url", "termux-toast", "termux-vibrate",
+            "exit", "return", "pause", "yes", "wait", "jobs", "fg", "bg", "locale", "tput",
+            "mktemp", "column", "rev", "expand", "paste", "join", "comm", "split", "xxd",
+            "hexdump", "od", "strings", "gzip", "gunzip", "zcat", "bzip2", "xz", "tar", "jq", "bat",
+            "batcat", "eza", "exa", "lsd", "ncdu", "nslookup", "dig", "traceroute", "whois"));
+    /** Programs that run code the user wrote or downloaded (not allowed after a download). */
+    private static final java.util.Set<String> BUILD_TOOLS = new java.util.HashSet<>(
+        Arrays.asList("gcc", "g++", "clang", "clang++", "cc", "c++", "make", "cmake", "ninja",
+            "cargo", "rustc", "go", "javac", "java", "tsc", "gradle", "mvn"));
+    /** Words of shell control flow: the command that follows them is judged on its own. */
+    private static final java.util.Set<String> CONTROL_WORDS = new java.util.HashSet<>(
+        Arrays.asList("for", "while", "until", "do", "done", "if", "then", "else", "elif", "fi",
+            "in", "select", "case", "esac", "!"));
+    private static final java.util.Set<String> ASSIGN_BLOCKED = new java.util.HashSet<>(
+        Arrays.asList("path", "ifs", "env", "bash_env", "shellopts", "bashopts", "ps1", "ps2",
+            "ps4", "prompt_command", "home", "shell", "prefix", "tmpdir", "enter"));
+    private static final java.util.Set<String> GIT_SAFE_VERBS = new java.util.HashSet<>(
+        Arrays.asList("status", "log", "diff", "add", "commit", "push", "pull", "clone", "fetch",
+            "show", "init", "remote", "blame", "shortlog", "ls-files", "rev-parse"));
+    private static final java.util.Set<String> PKG_SAFE_VERBS = new java.util.HashSet<>(
+        Arrays.asList("install", "update", "upgrade", "search", "list", "show", "full-upgrade",
+            "reinstall", "list-installed", "policy", "depends", "files", "list-all", "info",
+            "edit-sources", "clean", "autoclean"));
+    private static final java.util.Set<String> PIP_SAFE_VERBS = new java.util.HashSet<>(
+        Arrays.asList("install", "list", "show", "freeze", "search", "download", "check", "help"));
+    private static final java.util.Set<String> NPM_SAFE_VERBS = new java.util.HashSet<>(
+        Arrays.asList("install", "i", "ci", "run", "start", "test", "ls", "list", "view", "search",
+            "init", "update", "outdated", "info", "help", "version", "root", "audit"));
+    private static final java.util.regex.Pattern INTERPRETER_RUNS_PROCESS =
+        java.util.regex.Pattern.compile("\\bexec[a-z]*\\b|\\bspawn[a-z]*\\b|\\bfork\\b|\\bpopen\\b");
+
+    private static final class AllowState {
+        boolean downloader;
+        /** The command being judged is fed by a pipe. */
+        boolean piped;
+        final int depth;
+
+        AllowState(int depth) {
+            this.depth = depth;
+        }
+    }
+
+    /** True when the command line only holds simple, known-safe commands. */
+    private static boolean isAllowlisted(@NonNull Lexed lx, int depth) {
+        if (lx.uncertain || lx.processSubstitution || lx.grouping || !lx.nested.isEmpty()
+            || depth > MAX_PAYLOAD_DEPTH) {
+            return false;
+        }
+        for (String inner : lx.substitutions) {
+            if (!isAllowlisted(lex(inner), depth + 1)) return false;
+        }
+        AllowState state = new AllowState(depth);
+        for (Cmd cmd : lx.commands) {
+            state.piped = cmd.sep.equals("|") || cmd.sep.equals("|&");
+            if (!allowCommand(cmd.words, state)) return false;
+        }
+        return true;
+    }
+
+    private static boolean plainRedirectTarget(@NonNull Word target) {
+        String t = target.value.toLowerCase(Locale.US);
+        if (t.equals("/dev/null") || t.equals("/dev/stdout") || t.equals("/dev/stderr")) return true;
+        if (target.glob) return false;
+        return !isSensitiveWriteTarget(t);
+    }
+
+    /** Splits the words of a command into redirects (checked here) and the rest. Null = not allowed. */
+    @Nullable
+    private static List<Word> stripRedirects(@NonNull List<Word> words) {
+        List<Word> rest = new ArrayList<>();
+        for (int i = 0; i < words.size(); i++) {
+            Word w = words.get(i);
+            if (!w.redirect) {
+                rest.add(w);
+                continue;
+            }
+            String op = w.value.replaceFirst("^\\d+", "");
+            if (op.equals("<<<") || op.equals("<<") || op.equals("<<-") || op.equals("<")) {
+                if (i + 1 >= words.size()) return null;
+                i++;
+                continue;
+            }
+            boolean dup = op.equals(">&") || op.equals("<&");
+            if (op.equals(">") || op.equals(">>") || op.equals("&>") || op.equals("&>>") || dup) {
+                if (i + 1 >= words.size()) return null;
+                Word target = words.get(++i);
+                if (dup && target.value.matches("\\d+|-")) continue;
+                if (!plainRedirectTarget(target)) return null;
+                continue;
+            }
+            return null; // <>, >|, ...
+        }
+        return rest;
+    }
+
+    private static boolean hasInputRedirect(@NonNull List<Word> words) {
+        for (Word w : words) {
+            if (w.redirect && w.value.replaceFirst("^\\d+", "").startsWith("<")) return true;
+        }
+        return false;
+    }
+
+    private static boolean isAssignment(@NonNull Word w) {
+        return !w.redirect && !w.quoted && w.value.matches("[A-Za-z_][A-Za-z0-9_]*=.*");
+    }
+
+    private static boolean assignmentAllowed(@NonNull Word w) {
+        String name = w.value.substring(0, w.value.indexOf('=')).toLowerCase(Locale.US);
+        return !ASSIGN_BLOCKED.contains(name) && !name.startsWith("ld_")
+            && !name.startsWith("bash_func") && !name.startsWith("npm_config")
+            && !name.startsWith("python") && !name.startsWith("node_options")
+            && !name.startsWith("git_");
+    }
+
+    /**
+     * Index of the word that starts the command proper: after assignments, shell control words
+     * ({@code do}, {@code then} ...) and a {@code case} label such as {@code aarch64)}.
+     */
+    private static int commandStart(@NonNull List<Word> rest) {
+        int i = 0;
+        while (i < rest.size() && isAssignment(rest.get(i))) i++;
+        while (i < rest.size() && !rest.get(i).live) {
+            String v = rest.get(i).value;
+            // `for x in a b`, `case $x in a)`: a word list, not a command.
+            if (v.equals("for") || v.equals("select") || v.equals("case")) return rest.size();
+            if (CONTROL_WORDS.contains(v) || (v.endsWith(")") && !rest.get(i).quoted)) i++;
+            else break;
+        }
+        return i;
+    }
+
+    /** One simple command. Redirects are checked, then the command word decides. */
+    private static boolean allowCommand(@NonNull List<Word> words, @NonNull AllowState st) {
+        List<Word> rest = stripRedirects(words);
+        if (rest == null) return false;
+        int i = 0;
+        while (i < rest.size() && isAssignment(rest.get(i))) {
+            if (!assignmentAllowed(rest.get(i))) return false;
+            i++;
+        }
+        if (i >= rest.size()) return true; // only assignments (and redirects)
+        i = commandStart(rest);
+        if (i >= rest.size()) return true;
+        List<Word> cmdWords = rest.subList(i, rest.size());
+        Word first = cmdWords.get(0);
+        boolean testBracket = first.value.equals("[") || first.value.equals("[[")
+            || first.value.equals("]]");
+        if (first.live || (first.glob && !testBracket) || first.value.indexOf('/') >= 0
+            || first.value.isEmpty()) {
+            return false;
+        }
+        String name = first.value;
+        List<Word> args = cmdWords.subList(1, cmdWords.size());
+        if (DOWNLOADERS.contains(name)) {
+            // Only the plain HTTP downloaders; scp, rsync, nc, socat ... can send or run things.
+            if (!(name.equals("curl") || name.equals("wget") || name.equals("aria2c"))) return false;
+            if (!downloadAllowed(name, args)) return false;
+            if (downloadWritesFile(name, args)) st.downloader = true;
+            return true;
+        }
+        boolean runsCode = isInterpreter(name) || BUILD_TOOLS.contains(name)
+            || name.equals("npm") || name.equals("pip") || name.equals("pip3") || name.equals("pipx")
+            || name.equals("node");
+        if (runsCode && st.downloader) return false;
+        if (PLAIN_PROGRAMS.contains(name)) {
+            if (name.equals("env") || name.equals("tar")) {
+                return envOrTarAllowed(name, args) && noSensitiveOperand(args);
+            }
+            if (EDITORS.contains(name)) return editorArgsPlain(args);
+            if (name.equals("export") || name.equals("unset") || name.equals("read")) {
+                for (Word a : args) {
+                    if (a.value.startsWith("-")) continue;
+                    String v = a.value;
+                    if (v.indexOf('=') > 0 && !assignmentAllowed(a)) return false;
+                    String bare = v.indexOf('=') > 0 ? v.substring(0, v.indexOf('=')) : v;
+                    if (ASSIGN_BLOCKED.contains(bare.toLowerCase(Locale.US))) return false;
+                }
+                return true;
+            }
+            if (SENSITIVE_OPERAND_PROGRAMS.contains(name)) return noSensitiveOperand(args);
+            return true;
+        }
+        if (BUILD_TOOLS.contains(name)) return !st.downloader;
+        switch (name) {
+            case "grep": case "egrep": case "fgrep": case "rg":
+                for (Word a : args) if (a.value.startsWith("--pre") || a.value.equals("--exec")) return false;
+                return true;
+            case "find":
+                return findAllowed(args, st);
+            case "git":
+                return gitAllowed(args);
+            case "pkg": case "apt": case "apt-get": case "aptitude":
+                return firstVerbIn(args, PKG_SAFE_VERBS);
+            case "dpkg":
+                for (Word a : args) {
+                    if (a.value.equals("-l") || a.value.equals("-L") || a.value.equals("-s")
+                        || a.value.equals("-S") || a.value.equals("--list")) return true;
+                }
+                return false;
+            case "pip": case "pip3":
+                return firstVerbIn(args, PIP_SAFE_VERBS);
+            case "npm": case "pnpm": case "yarn":
+                return args.isEmpty() || firstVerbIn(args, NPM_SAFE_VERBS);
+            case "sed": case "gsed":
+                return sedAllowed(args);
+            case "awk": case "gawk": case "mawk": case "nawk":
+                return awkAllowed(args);
+            case "chmod":
+                for (Word a : args) if (a.value.startsWith("-") || a.live || a.glob) return false;
+                return true;
+            case "source": case ".":
+                return false;
+            case "time": case "nohup": case "nice": case "timeout": case "xargs":
+                return wrapperAllowed(name, args, st);
+            case "proot-distro":
+                if (args.isEmpty()) return true;
+                String verb = args.get(0).value;
+                if (verb.equals("list") || verb.equals("install")) return true;
+                if (verb.equals("login") && args.size() == 2 && !args.get(1).value.startsWith("-")
+                    && !args.get(1).live) return true;
+                return false;
+            default:
+                break;
+        }
+        if (SHELLS.contains(name) && !name.equals("busybox")) return shellCodeAllowed(args, st);
+        if (isInterpreter(name)) {
+            if (hasInputRedirect(words)) return false; // code read from a file or here-document
+            if (st.piped && !interpreterHasScript(args)) return false; // code read from a pipe
+            return interpreterAllowed(name, args);
+        }
+        return false;
+    }
+
+    /** {@code sh -c 'echo hi'}: fine when the text it runs is itself made of safe commands. */
+    private static boolean shellCodeAllowed(@NonNull List<Word> args, @NonNull AllowState st) {
+        if (args.size() != 2 || !args.get(0).value.matches("-[el]*c") || args.get(1).live
+            || st.depth >= MAX_PAYLOAD_DEPTH) {
+            return false;
+        }
+        Lexed inner = lex(args.get(1).value);
+        return isAllowlisted(inner, st.depth + 1);
+    }
+
+    /** Long options that hand a program or script to the command. */
+    private static final java.util.regex.Pattern EXEC_LONG_OPTION = java.util.regex.Pattern.compile(
+        "^--(to-command|use-compress-program|checkpoint-action|info-script|new-volume-script"
+            + "|rsh-command|exec[a-z-]*|pre|upload-pack|receive-pack|command|eval|run-command)(=|$)");
+
+    private static final java.util.Set<String> EDITORS = new java.util.HashSet<>(
+        Arrays.asList("nano", "vim", "vi", "nvim", "micro", "less", "more", "man"));
+    private static final java.util.Set<String> SENSITIVE_OPERAND_PROGRAMS =
+        new java.util.HashSet<>(Arrays.asList("sort", "uniq", "zip", "unzip", "gzip", "gunzip",
+            "bzip2", "xz", "split", "xxd", "tar"));
+
+    /** Editors and pagers: file names only, no option that runs a command ({@code vim -c}, {@code +!sh}). */
+    private static boolean editorArgsPlain(@NonNull List<Word> args) {
+        for (Word a : args) {
+            String v = a.value;
+            if (v.startsWith("+")) return false;
+            if (v.startsWith("-") && !v.equals("-R") && !v.equals("-N") && !v.equals("-m")
+                && !v.equals("-n") && !v.equals("-l") && !v.equals("-r") && !v.equals("-F")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** True when no operand names a sensitive place (programs that write one of their operands). */
+    private static boolean noSensitiveOperand(@NonNull List<Word> args) {
+        for (Word a : args) {
+            if (a.value.startsWith("-")) continue;
+            if (a.glob) continue;
+            if (isSensitiveWriteTarget(a.value.toLowerCase(Locale.US))) return false;
+        }
+        return true;
+    }
+
+    private static boolean interpreterHasScript(@NonNull List<Word> args) {
+        for (Word a : args) {
+            if (a.value.equals("-")) return false;
+            if (!a.value.startsWith("-")) return true;
+            if (a.value.equals("-c") || a.value.equals("-e") || a.value.equals("-m")
+                || a.value.equals("-r") || a.value.equals("-p")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean firstVerbIn(@NonNull List<Word> args, @NonNull java.util.Set<String> verbs) {
+        for (Word a : args) {
+            if (a.value.startsWith("-")) continue;
+            return !a.live && verbs.contains(a.value);
+        }
+        return false;
+    }
+
+    private static boolean envOrTarAllowed(@NonNull String name, @NonNull List<Word> args) {
+        if (name.equals("env")) return args.isEmpty(); // plain `env` lists the environment
+        // tar: listing or extracting is fine; options that run programs or reach outside are not.
+        for (Word a : args) {
+            String v = a.value;
+            if (v.startsWith("--to-command") || v.startsWith("--use-compress-program")
+                || v.startsWith("--checkpoint-action") || v.startsWith("--rsh-command")
+                || v.equals("-I") || v.equals("-F") || v.startsWith("--info-script")
+                || v.startsWith("--new-volume-script") || v.startsWith("--absolute-names")
+                || v.equals("-P")) {
+                return false;
+            }
+            if (a.live) return false;
+        }
+        return true;
+    }
+
+    private static boolean findAllowed(@NonNull List<Word> args, @NonNull AllowState st) {
+        for (int i = 0; i < args.size(); i++) {
+            String v = args.get(i).value;
+            switch (v) {
+                case "-delete": case "-ok": case "-okdir": case "-fprint": case "-fprint0":
+                case "-fprintf": case "-fls":
+                    return false;
+                case "-exec": case "-execdir": {
+                    int j = i + 1;
+                    List<Word> inner = new ArrayList<>();
+                    while (j < args.size() && !args.get(j).value.equals(";")
+                        && !args.get(j).value.equals("+")) {
+                        inner.add(args.get(j));
+                        j++;
+                    }
+                    if (j >= args.size() || inner.isEmpty()) return false;
+                    if (!allowCommand(inner, st)) return false;
+                    i = j;
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+        return true;
+    }
+
+    private static boolean gitAllowed(@NonNull List<Word> args) {
+        int i = 0;
+        while (i < args.size() && args.get(i).value.startsWith("-")) {
+            String g = args.get(i).value;
+            if (g.equals("-C") && i + 1 < args.size()) {
+                i += 2;
+            } else if (g.equals("--version") || g.equals("--help") || g.equals("--no-pager")
+                || g.equals("-p") || g.equals("--paginate") || g.equals("--no-optional-locks")) {
+                i++;
+            } else {
+                return false; // -c key=value can run programs
+            }
+        }
+        if (i >= args.size()) return true;
+        String verb = args.get(i).value;
+        if (!GIT_SAFE_VERBS.contains(verb)) return false;
+        for (int j = i + 1; j < args.size(); j++) {
+            String v = args.get(j).value;
+            if (v.equals("-c") && !verb.equals("commit") || v.startsWith("--config")
+                || v.startsWith("--upload-pack") || v.startsWith("--receive-pack")
+                || v.startsWith("--exec") || v.equals("-u") && verb.equals("clone")) {
+                return false;
+            }
+            if (verb.equals("push")) {
+                if (v.equals("-f") || v.startsWith("--force") || v.startsWith("--delete")
+                    || v.equals("-d") || v.startsWith("+") || v.startsWith(":") || v.contains(":")
+                    && !v.startsWith("-")) {
+                    return false;
+                }
+            }
+            if (verb.equals("add") && (v.equals("-f") || v.equals("--force"))) return false;
+        }
+        return true;
+    }
+
+    /** True when a sed command line is a plain text filter: no in-place edit, no command running. */
+    private static boolean sedAllowed(@NonNull List<Word> args) {
+        if (sedInPlace(args)) return false;
+        StringBuilder script = new StringBuilder();
+        for (Word a : args) {
+            if (a.value.equals("-f") || a.value.startsWith("--file")) return false;
+            script.append(a.value).append(' ');
+        }
+        return !sedRunsCommands(script.toString());
+    }
+
+    /** sed's option parsing: {@code -i}, {@code -Ei}, {@code -ni}, {@code -i.bak}, {@code --in-place}. */
+    static boolean sedInPlace(@NonNull List<Word> args) {
+        boolean skipNext = false;
+        for (Word a : args) {
+            String v = a.value;
+            if (skipNext) {
+                skipNext = false;
+                continue;
+            }
+            if (v.equals("--")) break;
+            if (v.startsWith("--")) {
+                if (v.startsWith("--in-place")) return true;
+                if (v.equals("--expression") || v.equals("--file")) skipNext = true;
+                continue;
+            }
+            if (v.length() > 1 && v.charAt(0) == '-') {
+                for (int k = 1; k < v.length(); k++) {
+                    char c = v.charAt(k);
+                    if (c == 'i') return true;
+                    if (c == 'e' || c == 'f' || c == 'l') {
+                        if (k == v.length() - 1) skipNext = true;
+                        break; // the rest of the cluster is the option's value
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean awkAllowed(@NonNull List<Word> args) {
+        StringBuilder code = new StringBuilder();
+        for (Word a : args) {
+            if (a.value.equals("-f") || a.value.startsWith("--file")) return false;
+            code.append(a.value).append(' ');
+        }
+        return !AWK_RUNS_COMMANDS.matcher(code).find();
+    }
+
+    private static boolean wrapperAllowed(
+        @NonNull String name, @NonNull List<Word> args, @NonNull AllowState st) {
+        int i = 0;
+        while (i < args.size()) {
+            String v = args.get(i).value;
+            if (v.startsWith("-") || v.matches("[0-9.]+[smhd]?")) {
+                if (name.equals("xargs") && (v.equals("-I") || v.startsWith("-I") || v.equals("-i")
+                    )) {
+                    return false;
+                }
+                i++;
+            } else {
+                break;
+            }
+        }
+        if (i >= args.size()) return !name.equals("timeout");
+        return allowCommand(args.subList(i, args.size()), st);
+    }
+
+    private static boolean interpreterAllowed(@NonNull String name, @NonNull List<Word> args) {
+        String lower = name.toLowerCase(Locale.US);
+        boolean python = lower.startsWith("python") || lower.startsWith("pypy");
+        boolean perl = lower.startsWith("perl");
+        boolean ruby = lower.startsWith("ruby");
+        boolean php = lower.startsWith("php");
+        boolean node = lower.equals("node") || lower.equals("nodejs") || lower.equals("bun")
+            || lower.equals("deno");
+        boolean lua = lower.startsWith("lua");
+        if (!(python || perl || ruby || php || node || lua)) return false;
+        for (int i = 0; i < args.size(); i++) {
+            Word a = args.get(i);
+            String v = a.value;
+            if (v.equals("-") || a.redirect) return false;
+            if (!v.startsWith("-")) return true; // a script file; the rest are its arguments
+            boolean code = false;
+            if (python) code = v.equals("-c");
+            else if (perl) code = v.matches("-[A-Za-z]*[eE]");
+            else if (ruby) code = v.matches("-[A-Za-z]*e");
+            else if (php) code = v.equals("-r");
+            else if (node) code = v.equals("-e") || v.equals("-p") || v.equals("--eval")
+                || v.equals("--print");
+            else if (lua) code = v.equals("-e");
+            if (perl && v.matches("-[A-Za-z]*[ix][A-Za-z]*")) return false;
+            if (python && v.equals("-m")) return true; // a module and its arguments
+            if (v.equals("-")) return false;
+            if (code) {
+                if (i + 1 >= args.size()) return false;
+                Word c = args.get(i + 1);
+                if (c.live) return false;
+                String codeText = c.value.toLowerCase(Locale.US);
+                if (RISKY_INTERPRETER_CODE.matcher(codeText).find()
+                    || INTERPRETER_RUNS_PROCESS.matcher(codeText).find()) {
+                    return false;
+                }
+                return true;
+            }
+            if (v.startsWith("--eval") || v.startsWith("--exec") || v.startsWith("--require")
+                || v.startsWith("--import") || v.equals("-i") && !python) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether a downloader leaves a file behind (as opposed to printing to a pipe). */
+    private static boolean downloadWritesFile(@NonNull String name, @NonNull List<Word> args) {
+        if (!name.equals("curl")) {
+            for (int i = 0; i < args.size(); i++) {
+                String v = args.get(i).value;
+                if (v.endsWith("O-") || v.equals("--output-document=-")
+                    || (v.startsWith("-") && !v.startsWith("--") && v.endsWith("O")
+                    && i + 1 < args.size() && args.get(i + 1).value.equals("-"))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        for (Word a : args) {
+            String v = a.value;
+            if (v.startsWith("--")) {
+                if (v.startsWith("--output") || v.equals("--remote-name") || v.equals("--remote-name-all")
+                    || v.equals("--remote-header-name")) {
+                    return true;
+                }
+            } else if (v.startsWith("-") && v.length() > 1
+                && (v.indexOf('o') > 0 || v.indexOf('O') > 0 || v.indexOf('J') > 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean downloadAllowed(@NonNull String name, @NonNull List<Word> args) {
+        return sensitiveDownloadTarget(name, args, null) == null;
+    }
+
+    /**
+     * curl / wget / aria2c: the output options decide what the command writes. Returns the first
+     * output target that is sensitive (a dotfile, $PREFIX, shared storage ...), {@code "?"} when
+     * the options cannot be read safely, or null. {@code targetsOut} receives the file names the
+     * command writes.
+     */
+    @Nullable
+    static String sensitiveDownloadTarget(
+        @NonNull String name, @NonNull List<Word> args, @Nullable List<String> targetsOut) {
+        for (int i = 0; i < args.size(); i++) {
+            Word a = args.get(i);
+            String v = a.value;
+            if (!v.startsWith("-") || v.equals("-")) continue;
+            String target = null;
+            boolean takesValue = false;
+            if (v.startsWith("--")) {
+                String opt = v;
+                String attached = null;
+                int eq = v.indexOf('=');
+                if (eq > 0) {
+                    opt = v.substring(0, eq);
+                    attached = v.substring(eq + 1);
+                }
+                if (opt.equals("--config")) return "?";
+                if (opt.equals("--output") || opt.equals("--output-document")
+                    || opt.equals("--directory-prefix") || opt.equals("--output-dir")
+                    || opt.equals("--dir") || opt.equals("--out") || opt.equals("--log")
+                    || opt.equals("--output-file") || opt.equals("--save-headers-to")) {
+                    takesValue = true;
+                    target = attached;
+                }
+            } else {
+                for (int k = 1; k < v.length(); k++) {
+                    char c = v.charAt(k);
+                    if (c == 'K' && name.equals("curl")) return "?";
+                    boolean valueOpt = name.equals("wget") ? (c == 'O' || c == 'P' || c == 'o')
+                        : (c == 'o' || (c == 'd' && name.equals("aria2c")));
+                    if (valueOpt) {
+                        takesValue = true;
+                        if (k + 1 < v.length()) target = v.substring(k + 1);
+                        break;
+                    }
+                }
+            }
+            if (!takesValue) continue;
+            if (target == null) {
+                if (i + 1 >= args.size()) return "?";
+                Word t = args.get(++i);
+                target = t.value;
+            }
+            if (target.equals("-")) continue;
+            String lowered = target.toLowerCase(Locale.US);
+            if (lowered.equals("/dev/null")) continue;
+            if (isSensitiveWriteTarget(lowered)) return target;
+            if (targetsOut != null) targetsOut.add(target);
+        }
+        return null;
+    }
+
+
+    /**
+     * The fail-safe: what to do with a command the allowlist does not cover and the specific
+     * rules did not flag. Asks about everything that could run something the app cannot read,
+     * with a precise label where one is known and the generic one otherwise.
+     */
+    @Nullable
+    private static String failSafeLabel(@NonNull Lexed lx, int depth) {
+        if (lx.uncertain) return GENERIC_DANGER_LABEL;
+        if (lx.processSubstitution) return "<(...)";
+        if (lx.grouping) return GENERIC_DANGER_LABEL;
+        for (String inner : lx.substitutions) {
+            if (!isAllowlisted(lex(inner), depth + 1)) return GENERIC_DANGER_LABEL;
+        }
+        for (Cmd cmd : lx.commands) {
+            for (Word w : cmd.words) {
+                if (!w.redirect && (w.value.equals("{") || w.value.equals("}"))) {
+                    return GENERIC_DANGER_LABEL;
+                }
+                if (w.redirect && w.value.replaceFirst("^\\d+", "").equals("<>")) {
+                    return "1<>";
+                }
+            }
+        }
+        boolean unknown = false;
+        AllowState st = new AllowState(depth);
+        java.util.Set<String> downloaded = new java.util.HashSet<>();
+        for (Cmd cmd : lx.commands) {
+            st.piped = cmd.sep.equals("|") || cmd.sep.equals("|&");
+            List<Word> rest = new ArrayList<>();
+            for (int i = 0; i < cmd.words.size(); i++) {
+                Word w = cmd.words.get(i);
+                if (w.redirect) {
+                    i++;
+                    continue;
+                }
+                rest.add(w);
+            }
+            int i = commandStart(rest);
+            if (i >= rest.size()) continue;
+            List<Word> words = rest.subList(i, rest.size());
+            Word first = words.get(0);
+            String name = baseName(first.value);
+            List<Word> args = words.subList(1, words.size());
+            // A file that this line downloaded, started by its name.
+            if (!first.live && !downloaded.isEmpty() && downloaded.contains(name)) {
+                return "download, then " + name;
+            }
+            if (!first.live && name.equals("rsync")) {
+                for (Word a : args) {
+                    if (a.value.startsWith("--delete") || a.value.startsWith("--remove-source")) {
+                        return "rsync --delete";
+                    }
+                }
+            }
+            if (!first.live && DOWNLOADERS.contains(name)) {
+                List<String> targets = new ArrayList<>();
+                String bad = sensitiveDownloadTarget(name, args, targets);
+                if (bad != null) return name + " writes " + (bad.equals("?") ? "..." : bad);
+                for (String t : targets) downloaded.add(baseName(t.toLowerCase(Locale.US)));
+                for (Word a : args) {
+                    String u = a.value.toLowerCase(Locale.US);
+                    if (u.contains("://")) {
+                        String last = u.replaceAll("[?#].*$", "");
+                        last = last.substring(last.lastIndexOf('/') + 1);
+                        if (!last.isEmpty()) downloaded.add(last);
+                    }
+                }
+                if (downloadWritesFile(name, args)) st.downloader = true;
+                continue;
+            }
+            if (first.live) {
+                // $x / ${EDITOR} as the command: judged by the variable tracking above.
+                continue;
+            }
+            switch (name) {
+                case "eval": return "eval";
+                case "parallel": return "parallel";
+                case "rsync":
+                    for (Word a : args) {
+                        if (a.value.startsWith("--delete") || a.value.startsWith("--remove-source")) {
+                            return "rsync --delete";
+                        }
+                    }
+                    break;
+                case "sed": case "gsed":
+                    if (sedInPlace(args)) return "sed -i";
+                    break;
+                case "source": case ".":
+                    for (Word a : args) {
+                        if (a.live || a.value.startsWith("<(")) return name + " <(...)";
+                    }
+                    if (st.downloader) return "download, then " + name;
+                    continue; // sourcing a named file: judged like running a local program
+                case "trap":
+                    continue;
+                case "git":
+                    if (!args.isEmpty() && args.get(0).value.equals("push")) {
+                        for (Word a : args) {
+                            String v = a.value;
+                            if (v.startsWith("+") || v.startsWith(":") || v.equals("--delete")
+                                || v.equals("-d") || v.equals("-f") || v.startsWith("--force")) {
+                                return "git push";
+                            }
+                        }
+                    }
+                    break;
+                case "proot-distro": case "ssh": case "su": case "tsu": case "sudo": case "doas":
+                    for (Word a : args) {
+                        if (a.value.equals("--")) return name + " ... -- command";
+                        if (a.value.equals("-c")) return name + " -c";
+                    }
+                    break;
+                default:
+                    break;
+            }
+            if ((isInterpreter(name) || isShellLike(name)) && hasInputRedirect(cmd.words)
+                && !interpreterHasScript(args)) {
+                return name + " <"; // code read from a file or here-string
+            }
+            if (SENSITIVE_OPERAND_PROGRAMS.contains(name) && !noSensitiveOperand(args)) {
+                return name + " writes a protected place";
+            }
+            boolean known = allowCommand(words, st);
+            if (known) continue;
+            // Local programs: ./hello after a compile is fine, ./x after a download is not
+            // (that was judged above), and so are shells given a script file.
+            if (name.startsWith("./") || first.value.startsWith("./")) {
+                if (st.downloader) return "download, then " + name;
+                continue;
+            }
+            String weak = null;
+            for (Word a : args) {
+                String v = a.value;
+                if (EXEC_LONG_OPTION.matcher(v).find()) return name + " " + v;
+                if (v.equals("-c") || v.equals("-x") || v.equals("-exec")
+                    || v.equals("-execdir") || v.equals("-ok") || v.equals("--exec")
+                    || v.equals("--command") || v.equals("--eval") || v.equals("-X")
+                    || (v.startsWith("-") && !v.startsWith("--") && v.length() > 2
+                    && (v.endsWith("c") && isShellLike(name)))) {
+                    return name + " " + v;
+                }
+                if (v.equals("-e") && weak == null) weak = v;
+            }
+            if (weak != null) return name + " " + weak;
+            unknown = true;
+        }
+        if (lx.multiline) return GENERIC_DANGER_LABEL;
+        if (unknown && lx.commands.size() > 1) return GENERIC_DANGER_LABEL;
+        return null;
     }
 
     /** Variables the command line assigns, by how much their value can be trusted. */
@@ -1571,7 +2787,9 @@ public final class BabyActionCatalog {
         int depth
     ) {
         if (depth > MAX_PAYLOAD_DEPTH) return "nested command";
-        String deq = dequote(maskQuoted(command));
+        Lexed lx = lex(command);
+        String cleanText = lx.text.toString();
+        String deq = dequote(cleanText);
         if (deq.replaceAll("\\s+", "").contains(":(){")) return ":(){";
         String clean = flattenSubstitutions(deq);
         List<String> words = shellWords(clean);
@@ -1600,7 +2818,7 @@ public final class BabyActionCatalog {
             }
         }
 
-        java.util.List<String> tokens = normalizedTokens(command);
+        java.util.List<String> tokens = normalizedTokens(unmask(cleanText));
         List<Segment> cleanSegments = segments(clean);
         for (String pattern : patterns) {
             String p = pattern.trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
@@ -1624,7 +2842,17 @@ public final class BabyActionCatalog {
         }
         String trapLabel = trapDanger(deq);
         if (trapLabel != null) return trapLabel;
-        return structuralDanger(command, deq, patterns, depth);
+        // Here-document bodies a shell will run are commands of their own.
+        for (String body : lx.nested) {
+            String inner = assessDangerNormalized(body, patterns, depth + 1);
+            if (inner != null) return inner;
+        }
+        // Round 4: a line made only of simple, known-safe commands never warns here (the
+        // user's own word list was applied above).
+        if (isAllowlisted(lx, depth)) return null;
+        String structural = structuralDanger(cleanText, deq, patterns, depth);
+        if (structural != null) return structural;
+        return failSafeLabel(lx, depth);
     }
 
     /** True for a redirection operator word such as {@code 2>}, {@code >>file}, {@code <}. */
@@ -1784,7 +3012,9 @@ public final class BabyActionCatalog {
             if (first.startsWith("$(") || first.startsWith("`")) {
                 return "command from substitution";
             }
-            if (cmd.indexOf('*') >= 0 || cmd.indexOf('?') >= 0 || cmd.indexOf('[') >= 0) {
+            boolean testWord = cmd.equals("[") || cmd.equals("[[") || cmd.equals("]]");
+            if (!testWord && (cmd.indexOf('*') >= 0 || cmd.indexOf('?') >= 0
+                || cmd.indexOf('[') >= 0)) {
                 return "wildcard command";
             }
             // ll() { rm -rf ~; } defines a command the check cannot follow later.
