@@ -23,6 +23,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.widget.ImageViewCompat;
+import androidx.lifecycle.Lifecycle;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -105,6 +106,18 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     private final View nextSection;
     private final View nextCardRoot;
     private final MaterialButton findActionButton;
+    @Nullable
+    private final View repairBanner;
+    @Nullable
+    private final TextView repairText;
+    @Nullable
+    private final View repairActionButton;
+    @Nullable
+    private final View repairDismissButton;
+    private final BabyRunSessions runSessions;
+    /** The open installer sheet, so run changes can refresh its "installing" rows. */
+    @Nullable
+    private BabyToolInstallerSheet installerSheet;
 
     @Nullable
     private Dialog activeSheet;
@@ -173,6 +186,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         this.activity = activity;
         this.babyHomeRoot = babyHomeRoot;
         this.hostCallbacks = hostCallbacks;
+        this.runSessions = runSessions;
         this.executor = runSessions.executor;
         this.runSessionRegistry = runSessions.registry;
 
@@ -184,6 +198,10 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         this.nextSection = babyHomeRoot.findViewById(R.id.baby_next_section);
         this.nextCardRoot = babyHomeRoot.findViewById(R.id.baby_next_card);
         this.findActionButton = babyHomeRoot.findViewById(R.id.baby_home_find_action_button);
+        this.repairBanner = babyHomeRoot.findViewById(R.id.baby_home_repair_banner);
+        this.repairText = babyHomeRoot.findViewById(R.id.baby_home_repair_text);
+        this.repairActionButton = babyHomeRoot.findViewById(R.id.baby_home_repair_action);
+        this.repairDismissButton = babyHomeRoot.findViewById(R.id.baby_home_repair_dismiss);
 
         this.environmentReady = executor.isBootstrapReady();
 
@@ -195,12 +213,23 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             if (!snapshot.toString().equals(lastForwardedSessionStates)) {
                 lastForwardedSessionStates = snapshot.toString();
                 buildGrid();
+                updateRepairBanner();
+                refreshInstallerSheet();
                 hostCallbacks.onRunSessionsChanged();
             }
         };
         runSessionRegistry.addListener(registryListener);
 
         findActionButton.setOnClickListener(v -> openCommandHelper());
+        if (repairActionButton != null) {
+            repairActionButton.setOnClickListener(v -> startRepairFromBanner());
+        }
+        if (repairDismissButton != null) {
+            repairDismissButton.setOnClickListener(v -> {
+                runSessions.dismissRepair();
+                updateRepairBanner();
+            });
+        }
         MaterialButton addCustomButton = babyHomeRoot.findViewById(R.id.baby_add_custom_button);
         addCustomButton.setOnClickListener(v -> showAddCustomDialog());
 
@@ -224,6 +253,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         }
         buildGrid();
         updateStatusBadge();
+        updateRepairBanner();
     }
 
     /**
@@ -268,7 +298,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * utility.
      */
     public void openCommandHelper() {
-        if (!canShowUi()) return;
+        if (!isEasyShowable()) return;
         dismissActiveSheet();
         BabyCommandHelperSheet sheet = new BabyCommandHelperSheet(
             activity,
@@ -319,7 +349,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * Opens the guided 1-tap Tool Installer sheet.
      */
     public void openToolInstaller() {
-        if (!canShowUi()) return;
+        if (!isEasyShowable()) return;
         dismissActiveSheet();
         BabyToolInstallerSheet sheet = new BabyToolInstallerSheet(
             activity,
@@ -377,10 +407,13 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 @Override
                 public void onLaunchAgent(@NonNull BabyActionCatalog.AgentSpec agent) {
                     // Agents are interactive TUIs: run them in the Pro Terminal session.
+                    if (!isEasyInteractive()) return;
                     hostCallbacks.onSwitchToProMode(agent.launchCommand);
                 }
             }
         );
+        installerSheet = sheet;
+        sheet.setInstallingChecker(src -> findRunningSessionForSource(src) != null);
         setActiveSheet(sheet, SHEET_INSTALLER);
         sheet.show();
     }
@@ -389,7 +422,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * Opens the Quick Note sheet.
      */
     public void openQuickNote() {
-        if (!canShowUi()) return;
+        if (!isEasyShowable()) return;
         dismissActiveSheet();
         BabyQuickNoteSheet sheet = new BabyQuickNoteSheet(activity, this::refreshState);
         setActiveSheet(sheet, SHEET_NOTE);
@@ -400,6 +433,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * Executes any {@link BabyAction} from the home grid or external trigger.
      */
     public void runAction(@NonNull BabyAction action) {
+        if (!isEasyShowable()) return;
         switch (action.actionType) {
             case TOOL_INSTALLER:
                 openToolInstaller();
@@ -437,6 +471,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
 
     /** Runs a user-registered custom shortcut command. */
     public void runCustomCommand(@NonNull BabyCustomCommand custom) {
+        if (!isEasyShowable()) return;
         confirmCommand(custom.label, custom.command, true, () -> openRunnerSheet(
             custom.label, R.drawable.ic_baby_terminal, custom.command,
             BabyAction.OutputFormat.GENERIC, BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
@@ -444,6 +479,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void confirmCommand(String title, String command, boolean custom, Runnable onConfirmed) {
+        if (!isEasyShowable()) return;
         String danger = dangerMatch(command);
         if (danger != null) {
             showDangerConfirmDialog(danger, command, onConfirmed);
@@ -478,6 +514,26 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     /** False once the host activity is going away: no window may be added then. */
     private boolean canShowUi() {
         return !activity.isFinishing() && !activity.isDestroyed();
+    }
+
+    /**
+     * True only while Easy Home is on screen AND the activity is resumed. Every
+     * entry point a tap can reach (cards, re-run, repair, sheets) checks this, so
+     * a gesture that also switched to Pro, or a late callback after the user
+     * left, can never run a command or open a sheet over the terminal.
+     */
+    private boolean isEasyInteractive() {
+        return canShowUi() && isBabyHomeVisible()
+            && activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+    }
+
+    /**
+     * Like {@link #isEasyInteractive()} but also true while the activity is only
+     * started (state restoration runs before the first resume).
+     */
+    private boolean isEasyShowable() {
+        return canShowUi() && isBabyHomeVisible()
+            && activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
     }
 
     /**
@@ -554,7 +610,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         final String inputAction = saved.getString(STATE_INPUT_ACTION);
         final String inputText = saved.getString(STATE_INPUT_TEXT, "");
         babyHomeRoot.post(() -> {
-            if (!canShowUi() || !isBabyHomeVisible()) return;
+            if (!isEasyShowable()) return;
             if (customOpen) {
                 showAddCustomDialog(customLabel, customCommand);
             } else if (inputAction != null) {
@@ -608,7 +664,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void showPythonMissing(@NonNull BabyAction action) {
-        if (!canShowUi()) return;
+        if (!isEasyShowable()) return;
         dismissActiveSheet();
         BabyCommandRunnerSheet sheet = createRunnerSheet();
         setActiveSheet(sheet, SHEET_NONE);
@@ -631,7 +687,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void showInputDialog(@NonNull BabyAction action, @NonNull String draft) {
-        if (action.commandTemplate == null || !canShowUi()) return;
+        if (action.commandTemplate == null || !isEasyShowable()) return;
         Context ctx = activity;
         int pad = Math.round(20 * ctx.getResources().getDisplayMetrics().density);
         int topPad = Math.round(12 * ctx.getResources().getDisplayMetrics().density);
@@ -656,7 +712,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         previewView.setTextAppearance(ctx, R.style.TextAppearance_Baby_Code);
         previewView.setText(ctx.getString(
             R.string.baby_helper_command_preview,
-            BabyActionCatalog.getDisplayCommandPreview(action)
+            BabyActionCatalog.localizePlaceholders(
+                ctx, BabyActionCatalog.getDisplayCommandPreview(action))
         ));
         container.addView(previewView);
 
@@ -667,12 +724,13 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
-                String value = s != null ? s.toString().trim() : "";
-                String preview = value.isEmpty()
+                String value = s != null ? s.toString() : "";
+                String preview = isBlankInput(action, value)
                     ? BabyActionCatalog.getDisplayCommandPreview(action)
                     : BabyActionCatalog.truncateForDisplay(
-                        BabyActionCatalog.buildDisplayCommand(action.commandTemplate, value));
-                previewView.setText(ctx.getString(R.string.baby_helper_command_preview, preview));
+                        BabyActionCatalog.buildDisplayCommand(action.commandTemplate, value.trim()));
+                previewView.setText(ctx.getString(R.string.baby_helper_command_preview,
+                    BabyActionCatalog.localizePlaceholders(ctx, preview)));
             }
 
             @Override
@@ -692,13 +750,24 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             .setOnClickListener(v -> {
                 if (submitted[0]) return; // double-tap on Run
                 String value = input.getText() != null ? input.getText().toString().trim() : "";
-                if (value.isEmpty()) {
+                if (isBlankInput(action, value)) {
                     input.setError(ctx.getString(action.inputHintResId != 0
                         ? action.inputHintResId : R.string.baby_note_empty_error));
                     return;
                 }
+                if (!isEasyInteractive()) return;
+                String resolved;
+                try {
+                    resolved = BabyActionCatalog.buildSafeCommand(action.commandTemplate, value);
+                } catch (RuntimeException e) {
+                    // Whatever the normaliser rejects (full-width space,
+                    // zero-width characters, ...): keep the box open and say so.
+                    input.setError(ctx.getString(R.string.baby_p3_input_invalid));
+                    return;
+                }
+                // Only after the command was built: a rejected input must not
+                // leave the Run button dead.
                 submitted[0] = true;
-                String resolved = BabyActionCatalog.buildSafeCommand(action.commandTemplate, value);
                 dialog.dismiss();
                 runCommandInSheet(
                     activity.getString(action.titleResId),
@@ -719,6 +788,34 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 actionInputActionId = null;
             }
         });
+    }
+
+    /**
+     * True when the typed text would resolve to nothing: empty, only
+     * whitespace (including U+3000, which {@code String.trim()} keeps) or only
+     * invisible characters. The calculator additionally folds full-width forms.
+     */
+    public static boolean isBlankInput(@NonNull BabyAction action, @Nullable String raw) {
+        if (raw == null) return true;
+        if (BabyActionCatalog.isPythonCalculator(action)
+            && BabyActionCatalog.normalizeCalcExpression(raw).isEmpty()) {
+            return true;
+        }
+        return isBlankText(raw);
+    }
+
+    public static boolean isBlankText(@Nullable String raw) {
+        if (raw == null) return true;
+        for (int i = 0; i < raw.length(); ) {
+            int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) continue;
+            int type = Character.getType(cp);
+            if (type == Character.FORMAT || type == Character.CONTROL
+                || type == Character.UNASSIGNED) continue;
+            return false;
+        }
+        return true;
     }
 
     private void runCommandInSheet(
@@ -749,6 +846,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         @Nullable String sourceId,
         boolean skipDangerGate
     ) {
+        if (!isEasyShowable()) return;
         if (!skipDangerGate) {
             String danger = dangerMatch(command);
             if (danger != null) {
@@ -771,7 +869,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         @Nullable String displayName,
         @Nullable String sourceId
     ) {
-        if (!canShowUi()) return;
+        if (!isEasyShowable()) return;
         dismissActiveSheet();
         BabyCommandRunnerSheet sheet = createRunnerSheet();
         setActiveSheet(sheet, SHEET_RUNNER);
@@ -1011,7 +1109,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             title = activity.getString(item.action.titleResId);
             subtitle = activity.getString(item.action.subtitleResId);
             if (item.action.commandTemplate != null) {
-                command = BabyActionCatalog.getDisplayCommandPreview(item.action);
+                command = BabyActionCatalog.localizePlaceholders(
+                    activity, BabyActionCatalog.getDisplayCommandPreview(item.action));
             } else if (item.action.actionType == BabyAction.ActionType.TOOL_INSTALLER) {
                 // The installer has no single command, but the card must
                 // not be the one blank card on the grid: show what it does
@@ -1074,11 +1173,16 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             badgeView.setVisibility(View.GONE);
         }
 
-        boolean running = isSourceRunning(item.id);
+        BabyRunSession activeForCard = findRunningSessionForSource(item.id);
+        boolean running = activeForCard != null;
         String lastSummary = BabyPreferences.getLastResultSummary(activity, item.id);
         if (running) {
             lastRow.setVisibility(View.VISIBLE);
-            lastResultView.setText(R.string.baby_card_running);
+            lastResultView.setText(activeForCard.isStopping()
+                ? R.string.baby_p3_card_stopping
+                : activeForCard.isQueued()
+                    ? R.string.baby_p3_card_waiting
+                    : R.string.baby_card_running);
             rerunButton.setVisibility(View.GONE);
         } else if (lastSummary != null) {
             lastRow.setVisibility(View.VISIBLE);
@@ -1088,6 +1192,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             // Re-run is the shortcut gesture: no sheet, the result comes
             // back to this card (and the session bar while it runs).
             rerunButton.setOnClickListener(v -> {
+                if (!isEasyInteractive()) return;
                 if (acceptCardTap(item.id)) runGridItemDirect(item);
             });
         } else {
@@ -1097,6 +1202,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         card.setContentDescription(title + (command != null ? ". " + command : "")
             + (subtitle.isEmpty() ? "" : ". " + subtitle));
         card.setOnClickListener(v -> {
+            if (!isEasyInteractive()) return;
             if (!acceptCardTap(item.id)) return;
             // A run of this card is already going: show it instead of
             // starting a second one.
@@ -1116,6 +1222,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             }
         });
         card.setOnLongClickListener(v -> {
+            if (!isEasyInteractive()) return false;
             showCardMenu(item, index, total);
             return true;
         });
@@ -1155,6 +1262,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * card. Used by the re-run button and by taps on mastered cards.
      */
     private void runGridItemDirect(@NonNull GridItem item) {
+        if (!isEasyInteractive()) return;
         BabyRunSession running = findRunningSessionForSource(item.id);
         if (running != null) {
             openRunSession(running);
@@ -1236,6 +1344,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void showCardMenu(@NonNull GridItem item, int index, int total) {
+        if (!isEasyShowable()) return;
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
 
@@ -1263,7 +1372,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 StringBuilder message = new StringBuilder();
                 for (BabyAction.TokenNote note : notes) {
                     if (message.length() > 0) message.append('\n');
-                    message.append(note.token).append(" — ")
+                    message.append(BabyActionCatalog.localizePlaceholders(activity, note.token))
+                        .append(" — ")
                         .append(activity.getString(note.meaningResId));
                 }
                 AlertDialog explainDialog = new AlertDialog.Builder(activity)
@@ -1329,7 +1439,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void showAddCustomDialog(@NonNull String labelDraft, @NonNull String commandDraft) {
-        if (!canShowUi()) return;
+        if (!isEasyShowable()) return;
         Context ctx = activity;
         int pad = Math.round(20 * ctx.getResources().getDisplayMetrics().density);
         int topPad = Math.round(12 * ctx.getResources().getDisplayMetrics().density);
@@ -1481,7 +1591,74 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             activeSheet.dismiss();
         }
         activeSheet = null;
+        installerSheet = null;
         activeSheetKind = SHEET_NONE;
         activeRunSessionId = -1L;
+    }
+
+    /** Re-evaluates the installer sheet's "installing" rows after a run changed. */
+    private void refreshInstallerSheet() {
+        BabyToolInstallerSheet sheet = installerSheet;
+        if (sheet == null || activeSheet != sheet || !sheet.isShowing()) return;
+        sheet.setInstallingChecker(src -> findRunningSessionForSource(src) != null);
+    }
+
+    // --- Repair offer ---
+
+    /** Shows or hides the interrupted-install banner on Easy Home. */
+    private void updateRepairBanner() {
+        if (repairBanner == null || repairText == null) return;
+        BabyInterruptedRunStore.RepairInfo info = null;
+        // While any run is active the package system is in use (and a repair
+        // may be the very run in progress): offer nothing until it settles.
+        if (!runSessionRegistry.hasRunning()) {
+            try {
+                info = runSessions.getPendingRepair();
+            } catch (RuntimeException ignored) {
+                info = null;
+            }
+        }
+        if (info == null) {
+            repairBanner.setVisibility(View.GONE);
+            return;
+        }
+        repairText.setText(repairBannerText(info.reason));
+        repairBanner.setVisibility(View.VISIBLE);
+    }
+
+    public static int repairBannerTextRes(@NonNull BabyInterruptedRunStore.Reason reason) {
+        switch (reason) {
+            case CANCELLED:
+                return R.string.baby_p1_repair_banner_cancelled;
+            case TIMED_OUT:
+                return R.string.baby_p1_repair_banner_timed_out;
+            case PROCESS_DIED:
+                return R.string.baby_p1_repair_banner_died;
+            case KILLED_BY_SYSTEM:
+                return R.string.baby_p1_repair_banner_killed;
+            case DPKG_INTERRUPTED:
+            default:
+                return R.string.baby_p1_repair_banner_dpkg;
+        }
+    }
+
+    @NonNull
+    private String repairBannerText(@NonNull BabyInterruptedRunStore.Reason reason) {
+        return activity.getString(repairBannerTextRes(reason));
+    }
+
+    private void startRepairFromBanner() {
+        if (!isEasyInteractive()) return;
+        BabyRunSession existing = findRunningSessionForSource(
+            BabyInterruptedRunStore.REPAIR_SOURCE_ID);
+        if (existing != null) {
+            openRunSession(existing);
+            return;
+        }
+        // The banner is hidden while anything runs, but a stale tap could
+        // still arrive: never start a repair on top of another run.
+        if (runSessionRegistry.hasRunning()) return;
+        openRunSession(runSessions.startRepair());
+        updateRepairBanner();
     }
 }
