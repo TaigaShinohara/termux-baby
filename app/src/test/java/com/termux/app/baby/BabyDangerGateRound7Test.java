@@ -576,6 +576,42 @@ public class BabyDangerGateRound7Test {
         mustAsk(OPTION_CODE_VARIANTS);
     }
 
+    /**
+     * A } inside quotes in a ${...} must not end the expansion for the pre-check: the commands
+     * between two such words ran unchecked. Every R5 and R6 bypass is wrapped between two
+     * ${x:-"a}b"}-style words, with quote, backtick and $( ) variants, and must still ask.
+     */
+    @Test
+    public void bracesInsideExpansionBodiesDoNotHideCommands() {
+        String[][] wraps = {
+            {"echo ${x:-\"a}b\"} ; ", " ; echo ${y:-\"c}d\"}"},
+            {"echo ${x:-'a}b'} ; ", " ; echo ${y:-'c}d'}"},
+            {"echo ${x:-`echo a}b`} ; ", " ; echo ${y:-`echo c}d`}"},
+            {"echo ${x:-$(echo a}b)} ; ", " ; echo ${y:-$(echo c}d)}"},
+            {"echo \"${x:-\"a}b\"}\" ; ", " ; echo \"${y:-\"c}d\"}\""},
+            {"echo ${x:-\\}} ; ", " ; echo ${y:-\\}}"},
+            {"echo ${x:-a\n} ; ", " ; echo ${y:-c\n}"},
+        };
+        List<String> all = new ArrayList<>();
+        all.addAll(Arrays.asList(R5_BYPASSES));
+        all.addAll(Arrays.asList(R6_BYPASSES));
+        all.add("echo PWNED");
+        List<String> wrapped = new ArrayList<>();
+        for (String[] w : wraps) {
+            for (String line : all) {
+                if (line.contains("\n")) continue;
+                wrapped.add(w[0] + line + w[1]);
+            }
+        }
+        // The harmless middle command: the whole line must ask, not only the lines that ask alone.
+        for (String[] w : wraps) {
+            String c = w[0] + "echo PWNED" + w[1];
+            assertNotNull(c, BabyActionCatalog.assessDanger(c, defaults));
+            assertNotNull(c, BabyActionCatalog.assessDanger(c, none));
+        }
+        mustAsk(wrapped.toArray(new String[0]));
+    }
+
     @Test
     public void generatedVariantsAreAtLeastOneHundredFifty() {
         int total = pathSpellingVariants().size() + optionValueVariants().size()

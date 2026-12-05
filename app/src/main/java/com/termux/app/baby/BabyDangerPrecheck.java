@@ -372,8 +372,11 @@ final class BabyDangerPrecheck {
                     return;
                 }
                 String inner = s.substring(i + 2, j);
+                // Belt and braces: a body with quotes, a substitution or a newline is not a plain
+                // parameter expansion; the app does not try to read it.
                 if (inner.indexOf('`') >= 0 || inner.contains("$(") || inner.startsWith("!")
-                    || inner.indexOf('@') >= 0) {
+                    || inner.indexOf('@') >= 0 || inner.indexOf('"') >= 0 || inner.indexOf('\'') >= 0
+                    || inner.indexOf('\n') >= 0 || inner.indexOf('\\') >= 0) {
                     out.bad = true;
                     return;
                 }
@@ -432,7 +435,11 @@ final class BabyDangerPrecheck {
             return -1;
         }
 
-        /** Index of the } that closes a ${ whose body starts at from, or -1. */
+        /**
+         * Index of the } that closes a ${ whose body starts at from, or -1. Quoted spans, escapes,
+         * nested ${ }, $( ) and backticks are skipped the way the shell reads them, so a } inside
+         * quotes does not end the body.
+         */
         int matchBrace(int from) {
             int depth = 1;
             for (int j = from; j < n; j++) {
@@ -443,10 +450,44 @@ final class BabyDangerPrecheck {
                     int k = s.indexOf('\'', j + 1);
                     if (k < 0) return -1;
                     j = k;
+                } else if (c == '"') {
+                    j = skipDouble(j + 1);
+                    if (j < 0) return -1;
+                } else if (c == '`') {
+                    int k = j + 1;
+                    while (k < n && s.charAt(k) != '`') k += s.charAt(k) == '\\' ? 2 : 1;
+                    if (k >= n) return -1;
+                    j = k;
+                } else if (c == '$' && j + 1 < n && s.charAt(j + 1) == '(') {
+                    int k = matchParen(j + 2);
+                    if (k < 0) return -1;
+                    j = k;
                 } else if (c == '{') {
                     depth++;
                 } else if (c == '}') {
                     if (--depth == 0) return j;
+                }
+            }
+            return -1;
+        }
+
+        /** Index of the closing double quote of a span that starts at from, or -1. */
+        int skipDouble(int from) {
+            for (int j = from; j < n; j++) {
+                char c = s.charAt(j);
+                if (c == '\\') {
+                    j++;
+                } else if (c == '"') {
+                    return j;
+                } else if (c == '$' && j + 1 < n && s.charAt(j + 1) == '(') {
+                    int k = matchParen(j + 2);
+                    if (k < 0) return -1;
+                    j = k;
+                } else if (c == '`') {
+                    int k = j + 1;
+                    while (k < n && s.charAt(k) != '`') k += s.charAt(k) == '\\' ? 2 : 1;
+                    if (k >= n) return -1;
+                    j = k;
                 }
             }
             return -1;

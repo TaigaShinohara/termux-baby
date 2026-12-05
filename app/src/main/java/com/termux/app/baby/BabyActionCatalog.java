@@ -1381,7 +1381,10 @@ public final class BabyActionCatalog {
                     i++;
                     continue;
                 }
-                if (c == '$') wLive = true;
+                if (c == '$') {
+                    wLive = true;
+                    if (braceBodyUncertain(raw, i)) lx.uncertain = true;
+                }
                 out.append(c);
                 wv.append(c);
                 i++;
@@ -1606,6 +1609,7 @@ public final class BabyActionCatalog {
                     i += 2;
                     continue;
                 }
+                if (braceBodyUncertain(raw, i)) lx.uncertain = true;
                 wLive = true;
                 wStarted = true;
                 out.append(c);
@@ -1633,6 +1637,25 @@ public final class BabyActionCatalog {
         if (!cur.isEmpty()) lx.commands.add(new Cmd(sepBefore, cur));
         lx.multiline = hasNewlineSeparator(lx.commands);
         return lx;
+    }
+
+    /**
+     * Round 7: true when raw has a {@code ${ ... }} at {@code at} that this lexer cannot read
+     * with certainty: no closing brace, or a body with a quote, an escape, a substitution or a
+     * newline (a } inside quotes does not end the expansion, and the quote rules of the body are
+     * not the ones of the surrounding line). The gate asks about such a line.
+     */
+    private static boolean braceBodyUncertain(@NonNull String raw, int at) {
+        if (at + 1 >= raw.length() || raw.charAt(at + 1) != '{') return false;
+        int depth = 1;
+        for (int j = at + 2; j < raw.length(); j++) {
+            char c = raw.charAt(j);
+            if (c == '"' || c == '\'' || c == '`' || c == '\\' || c == '\n') return true;
+            if (c == '$' && j + 1 < raw.length() && raw.charAt(j + 1) == '(') return true;
+            if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return false;
+        }
+        return true;
     }
 
     private static boolean hasNewlineSeparator(@NonNull List<Cmd> commands) {
