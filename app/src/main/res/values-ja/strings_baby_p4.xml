@@ -23,4 +23,5 @@
 
     <!-- Round 3: Easy Home header when the shell is broken and nothing installs -->
     <string name="baby_r3_status_needs_repair">修復が必要です・タップして直す</string>
+    <string name="baby_r4_status_needs_repair_desc">修復が必要です。ダブルタップして環境を修復します。</string>
 </resources>

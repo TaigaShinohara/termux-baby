@@ -74,7 +74,7 @@ public class BabyControllerRound3Test {
     }
 
     @Test
-    public void customPackageCommand_getsInstallTimeoutAndFormat() {
+    public void customPackageCommand_getsInstallTimeoutButKeepsGenericFormat() {
         controller.showBabyHome();
         controller.runCustomCommand(new BabyCustomCommand("custom_1", "Update everything", "pkg upgrade -y"));
         androidx.appcompat.app.AlertDialog confirm =
@@ -83,7 +83,8 @@ public class BabyControllerRound3Test {
         ShadowLooper.idleMainLooper();
 
         BabyRunSession session = controller.getRunSessionRegistry().getSessions().get(0);
-        assertEquals(BabyAction.OutputFormat.INSTALL, session.outputFormat);
+        // GENERIC keeps the command's own output visible (round-4 M-1).
+        assertEquals(BabyAction.OutputFormat.GENERIC, session.outputFormat);
         assertEquals(BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS, session.timeoutSeconds);
     }
 
@@ -110,7 +111,12 @@ public class BabyControllerRound3Test {
 
         controller.setNeedsRepair(true);
         assertEquals(activity.getString(R.string.baby_r3_status_needs_repair), status.getText().toString());
-        root.findViewById(R.id.baby_home_status_badge).performClick();
+        View badge = root.findViewById(R.id.baby_home_status_badge);
+        float dp = activity.getResources().getDisplayMetrics().density;
+        assertTrue("touch target >= 48dp", badge.getMinimumHeight() >= Math.round(48 * dp));
+        assertEquals(activity.getString(R.string.baby_r4_status_needs_repair_desc),
+            badge.getContentDescription().toString());
+        badge.performClick();
         assertEquals(1, repairRequests.get());
 
         // Back to "preparing" (an install started): the badge is not a button any more.

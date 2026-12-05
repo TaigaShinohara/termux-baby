@@ -495,15 +495,22 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     /** Runs a user-registered custom shortcut command. */
     public void runCustomCommand(@NonNull BabyCustomCommand custom) {
         if (!isEasyShowable()) return;
-        // Timeout and format follow the COMMAND, not the entry point: a package
-        // manager killed after 20 s leaves dpkg half-done (round-3 A HIGH-1).
-        final boolean pkg = BabyInterruptedRunStore.isPackageCommand(custom.command);
+        // Only the TIMEOUT follows the command: a package manager killed after
+        // 20 s leaves dpkg half-done (round-3 A HIGH-1). The output format stays
+        // GENERIC so the user's output is visible; INSTALL would replace it with
+        // "<name> is ready to use!" even for `pkg list-installed` (round-4 M-1).
+        final boolean pkg = isLongRunningCustomCommand(custom.command);
         confirmCommand(custom.label, custom.command, true, () -> openRunnerSheet(
             custom.label, R.drawable.ic_baby_terminal, custom.command,
-            pkg ? BabyAction.OutputFormat.INSTALL : BabyAction.OutputFormat.GENERIC,
+            BabyAction.OutputFormat.GENERIC,
             pkg ? BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS
                 : BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
             custom.label, custom.id));
+    }
+
+    // R4: switch to BabyInterruptedRunStore.isLongRunningCommand
+    private static boolean isLongRunningCustomCommand(@Nullable String command) {
+        return BabyInterruptedRunStore.isPackageCommand(command);
     }
 
     private void confirmCommand(String title, String command, boolean custom, Runnable onConfirmed) {
@@ -1585,8 +1592,11 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 if (isEasyInteractive()) hostCallbacks.onRepairRequested();
             } : null);
             statusBadge.setClickable(tappable);
+            // >= 48dp touch target only while it is a button (round-4 L-3).
+            statusBadge.setMinimumHeight(tappable
+                ? Math.round(48 * activity.getResources().getDisplayMetrics().density) : 0);
             statusBadge.setContentDescription(tappable
-                ? activity.getString(R.string.baby_r3_status_needs_repair) : null);
+                ? activity.getString(R.string.baby_r4_status_needs_repair_desc) : null);
         }
         if (!environmentReady) {
             statusTextView.setText(needsRepair
