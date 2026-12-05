@@ -269,4 +269,61 @@ public class TermuxInstallerFlowTest {
         assertEquals(1, notStarted.get());
         assertEquals(0, workCalls.get());
     }
+
+    // --- Round 3 M-1: an in-app repair is joined by a recreated activity, whatever the session count ---
+
+    @Test
+    public void recreatedActivityJoinsARunningRepairAndGetsTheSuccess() throws Exception {
+        CountDownLatch work = fakeInstall(false);
+        ActivityController<BabyOnboardingActivity> first = host();
+        AtomicInteger firstDone = new AtomicInteger();
+        TermuxInstaller.startUserRepair(first.get(), 0, false, 2, firstDone::incrementAndGet, () -> { });
+        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
+        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE); // Replace
+        assertTrue(work.await(5, TimeUnit.SECONDS));
+        assertTrue(TermuxInstaller.isInstallRunning());
+
+        first.pause().stop().destroy();
+        ActivityController<BabyOnboardingActivity> second = host();
+        AtomicInteger secondDone = new AtomicInteger();
+        assertTrue(TermuxInstaller.joinRunningInstallOrReportFailure(second.get(), secondDone::incrementAndGet));
+
+        work.countDown();
+        awaitMain(() -> secondDone.get() > 0);
+        assertEquals(1, workCalls.get());
+        assertEquals(0, firstDone.get());
+    }
+
+    @Test
+    public void failedRepairWithNoLiveActivityIsShownInContextAndKeepAsIsDoesNotCloseTheApp() throws Exception {
+        CountDownLatch work = fakeInstall(true);
+        ActivityController<BabyOnboardingActivity> first = host();
+        TermuxInstaller.startUserRepair(first.get(), 0, false, 0, () -> { }, () -> { });
+        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
+        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
+        assertTrue(work.await(5, TimeUnit.SECONDS));
+        first.pause().stop().destroy();
+        work.countDown();
+
+        ActivityController<BabyOnboardingActivity> second = host();
+        AtomicInteger secondDone = new AtomicInteger();
+        awaitMain(() -> TermuxInstaller.joinRunningInstallOrReportFailure(second.get(), secondDone::incrementAndGet));
+        ShadowLooper.idleMainLooper();
+
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(dialog.isShowing());
+        assertEquals(second.get().getString(R.string.baby_p4_repair_keep),
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).getText().toString());
+        click(dialog, AlertDialog.BUTTON_NEGATIVE);
+        assertEquals("the app stays open", false, second.get().isFinishing());
+        assertEquals(1, secondDone.get());
+    }
+
+    @Test
+    public void joiningWithNothingRunningDoesNothing() {
+        AtomicInteger done = new AtomicInteger();
+        assertFalse(TermuxInstaller.joinRunningInstallOrReportFailure(host().get(), done::incrementAndGet));
+        assertEquals(0, done.get());
+        assertFalse(TermuxInstaller.isInstallRunning());
+    }
 }
