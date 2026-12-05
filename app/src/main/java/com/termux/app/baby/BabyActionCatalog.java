@@ -1033,12 +1033,10 @@ public final class BabyActionCatalog {
             "socat"));
     /** Placeholder marker: an operator character that sits inside quotes (see maskQuoted). */
     private static final char MASK = (char) 1;
-    private static final String MASK_S = String.valueOf(MASK);
     /** awk programs that run commands: system(), getline from a command, print to a pipe. */
     private static final java.util.regex.Pattern AWK_RUNS_COMMANDS =
         java.util.regex.Pattern.compile(
-            "\\bsystem\\b|\\bgetline\\b|\\b(?:print|printf)\\b[^;}]*"
-                + "(?<!" + MASK_S + "p)" + MASK_S + "p(?!" + MASK_S + "p)");
+            "\\bsystem\\b|\\bgetline\\b|\\b(?:print|printf)\\b[^;}|]*(?<!\\|)\\|(?!\\|)");
     private static final java.util.Set<String> AWKS = new java.util.HashSet<>(
         Arrays.asList("awk", "gawk", "mawk", "nawk", "busybox-awk"));
     private static final java.util.Set<String> SEDS = new java.util.HashSet<>(
@@ -1908,7 +1906,7 @@ public final class BabyActionCatalog {
                     }
                 }
                 if (AWKS.contains(cmd)
-                    && AWK_RUNS_COMMANDS.matcher(joinWords(args)).find()) {
+                    && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
                     return cmd + " runs commands";
                 }
                 if (SEDS.contains(cmd) && sedRunsCommands(unmask(joinWords(args)))) {
