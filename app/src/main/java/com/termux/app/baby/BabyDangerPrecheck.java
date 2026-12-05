@@ -510,6 +510,11 @@ final class BabyDangerPrecheck {
         return new HashSet<>(Arrays.asList(words));
     }
 
+    private static boolean isLocalProgramPath(@NonNull String v) {
+        return v.indexOf('/') > 0 && !v.startsWith("/") && !v.startsWith("~/")
+            || v.startsWith("./") || v.startsWith("../");
+    }
+
     /** Basename of a plain literal command word, or null when the word is not plain. */
     @Nullable
     private static String plainCommandName(@NonNull W w) {
@@ -546,6 +551,13 @@ final class BabyDangerPrecheck {
         for (int guard = 0; guard < 12 && idx < n; guard++) {
             name = plainCommandName(w.get(idx));
             if (name == null) return UNCHECKABLE; // rule 1
+            // A program the user points at with ./ or ../ or a relative folder (./script, ./watch,
+            // bin/time) is their own file, not the wrapper or keyword of the same name. Absolute
+            // and ~ paths (/usr/bin/env) keep the meaning of their file name.
+            if (isLocalProgramPath(w.get(idx).v)) {
+                resolved = true;
+                break;
+            }
             if (CONTROL.contains(name) || NEVER_WRAPPER.contains(name)) return UNCHECKABLE; // rule 2
             if (!WRAPPERS.contains(name)) {
                 resolved = true;
@@ -563,7 +575,7 @@ final class BabyDangerPrecheck {
         if (idx >= n && !resolved) return null; // only wrappers, nothing runs
         if (!resolved) return UNCHECKABLE;
         List<W> args = w.subList(idx + 1, n);
-        return checkTool(name, args, stageLine, st);
+        return checkTool(name, args, stageLine, st, !w.get(idx).v.contains("/"));
     }
 
     // ---------------------------------------------------------------------------------------
@@ -738,7 +750,8 @@ final class BabyDangerPrecheck {
 
     @Nullable
     private static String checkTool(
-        @NonNull String name, @NonNull List<W> args, boolean stage, @NonNull State st
+        @NonNull String name, @NonNull List<W> args, boolean stage, @NonNull State st,
+        boolean bareName
     ) {
         String lname = name.toLowerCase(Locale.ROOT);
         if (stage) return filterCheck(lname, args);
@@ -766,7 +779,10 @@ final class BabyDangerPrecheck {
         if (PIP.matcher(lname).matches()) return pipCheck(args, 0);
         // Any other name that ends in a dotted version is an interpreter or tool the app does
         // not know (python3.12 and pip3.11 are known above): it cannot be told apart from one.
-        if (VERSIONED.matcher(lname).matches() && !lname.contains("/")) return SCRIPT_SOURCE;
+        if (bareName && VERSIONED.matcher(lname).matches()
+            && lname.replaceFirst("[0-9]*(?:\\.[0-9]+)+[a-z]?$", "").matches("[a-z]+")) {
+            return SCRIPT_SOURCE;
+        }
         switch (lname) {
             case "npm":
             case "pnpm":
