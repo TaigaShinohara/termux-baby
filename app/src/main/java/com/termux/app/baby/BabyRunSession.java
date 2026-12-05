@@ -3,8 +3,13 @@ package com.termux.app.baby;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
+
+import com.termux.R;
 
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -91,8 +96,20 @@ public final class BabyRunSession {
     private volatile boolean completionHandled;
     /** The run was stopped before start() was called. */
     private volatile boolean cancelRequested;
-    /** Set by BabyRunSessions once the "install in progress" marker was written. */
+    /**
+     * Set by BabyRunSessions once the "install in progress" marker was written
+     * for THIS run (package commands only). The marker is only ended for runs
+     * that began it.
+     */
     volatile boolean markerBegun;
+    /**
+     * The user closed this run's chip while it was still active. It stays in
+     * the registry (hidden) until it really finishes, so wake locks, the
+     * interrupted-run marker and the queue keep seeing it.
+     */
+    private volatile boolean dismissed;
+    private volatile int outputRevision;
+    private final Queue<Runnable> finishCallbacks = new ConcurrentLinkedQueue<>();
     /** Back-reference used to name the run this one is waiting for. */
     @Nullable
     volatile BabyRunSessionRegistry registry;
@@ -141,7 +158,7 @@ public final class BabyRunSession {
         return current == State.RUNNING || current == State.QUEUED || current == State.STOPPING;
     }
 
-    /** True while waiting for an earlier run to finish (nothing is executing yet). */
+    /** True from the moment {@link #start} was called (queued or executing). */
     boolean hasStarted() {
         return started.get();
     }
@@ -165,6 +182,69 @@ public final class BabyRunSession {
         if (r == null || state != State.QUEUED) return null;
         BabyRunSession blocker = r.findBlocker(this);
         return blocker != null ? blocker.title : null;
+    }
+
+    /** True once the run ended because it was stopped (by the user or on teardown). */
+    public boolean isCancelled() {
+        return state == State.CANCELLED;
+    }
+
+    /** True once the run reached a terminal state (success, failure or stopped). */
+    public boolean isFinished() {
+        return !isRunning();
+    }
+
+    /** Chip/session-bar caption for the current state, one per {@link State}. */
+    @StringRes
+    public int getStatusLabelRes() {
+        switch (state) {
+            case QUEUED:
+                return R.string.baby_p1_status_queued;
+            case STOPPING:
+                return R.string.baby_p1_status_stopping;
+            case SUCCESS:
+                return R.string.baby_p1_status_done;
+            case FAILED:
+                return R.string.baby_p1_status_failed;
+            case CANCELLED:
+                return R.string.baby_p1_status_stopped;
+            case RUNNING:
+            default:
+                return R.string.baby_p1_status_running;
+        }
+    }
+
+    /** True after the user closed the chip of a still-active run (see registry). */
+    public boolean isDismissed() {
+        return dismissed;
+    }
+
+    void markDismissed() {
+        dismissed = true;
+    }
+
+    /**
+     * Changes whenever new output arrives. A view that already rendered
+     * revision N and sees N again has nothing new to draw.
+     */
+    public int getOutputRevision() {
+        return outputRevision;
+    }
+
+    /**
+     * Only the last {@code maxChars} characters of the output (cut at a line
+     * start when possible). Cheap alternative to {@link #getOutputText()} for
+     * a live view that refreshes many times per second.
+     */
+    @NonNull
+    public synchronized String getOutputTail(int maxChars) {
+        String all = outputBuffer.toString();
+        if (maxChars <= 0 || all.length() <= maxChars) return all;
+        int cut = all.length() - maxChars;
+        int newline = all.indexOf('\n', cut);
+        if (newline >= 0 && newline + 1 < all.length()) cut = newline + 1;
+        if (cut < all.length() && Character.isLowSurrogate(all.charAt(cut))) cut++;
+        return all.substring(cut);
     }
 
     @Nullable
@@ -227,6 +307,7 @@ public final class BabyRunSession {
                 public void onOutputChunk(@NonNull String output) {
                     synchronized (BabyRunSession.this) {
                         outputBuffer.append(output);
+                        outputRevision++;
                         String latest = output.trim();
                         int lineStart = Math.max(latest.lastIndexOf('\n'), latest.lastIndexOf('\r')) + 1;
                         if (!latest.isEmpty()) lastLine = latest.substring(lineStart);
@@ -266,6 +347,51 @@ public final class BabyRunSession {
             state = State.FAILED;
         }
         notifyStateChanged();
+        // After the listeners (registry bookkeeping, marker, locks) ran.
+        drainFinishCallbacks();
+    }
+
+    private void drainFinishCallbacks() {
+        Runnable callback;
+        while ((callback = finishCallbacks.poll()) != null) {
+            try {
+                callback.run();
+            } catch (Throwable t) {
+                logListenerError(t);
+            }
+        }
+    }
+
+    /**
+     * Stops the run through the NORMAL path and reports when it is really
+     * over: the process tree is shut down gracefully, the result is
+     * recorded, the registry bookkeeping (interrupted-run marker, learning
+     * progress, wake locks) has run, and only then is {@code onStopped}
+     * invoked (on the main thread, or immediately when already finished).
+     * A run that never started becomes CANCELLED at once. Safe to call twice.
+     */
+    public void stopAndAwait(@Nullable Runnable onStopped) {
+        if (!isRunning()) {
+            if (onStopped != null) {
+                try {
+                    onStopped.run();
+                } catch (Throwable t) {
+                    logListenerError(t);
+                }
+            }
+            return;
+        }
+        if (onStopped != null) finishCallbacks.add(onStopped);
+        if (!started.get() && started.compareAndSet(false, true)) {
+            // Never launched: nothing to tear down, just reach a terminal state.
+            cancelRequested = true;
+            finish(new BabyCommandExecutor.ExecutionResult(
+                command, 130, "", "", false, true, false, 0));
+            return;
+        }
+        cancel();
+        // Finished between the check and the registration: do not strand it.
+        if (!isRunning()) drainFinishCallbacks();
     }
 
     private void notifyStateChanged() {

@@ -9,12 +9,18 @@ import com.termux.R;
 
 /** Owns Easy Mode runs across activity instances within the Termux process. */
 public final class BabyRunSessions {
-    final BabyCommandExecutor executor = new BabyCommandExecutor();
+    final BabyCommandExecutor executor;
     final BabyRunSessionRegistry registry = new BabyRunSessionRegistry();
 
     private final Context appContext;
 
     public BabyRunSessions(@NonNull Context context) {
+        this(context, new BabyCommandExecutor());
+    }
+
+    /** Test seam: lets tests supply an executor with a temp prefix. */
+    BabyRunSessions(@NonNull Context context, @NonNull BabyCommandExecutor executor) {
+        this.executor = executor;
         Context appContext = context.getApplicationContext();
         this.appContext = appContext;
         // Runs get the terminal's environment (TERMUX_* variables etc.).
@@ -23,10 +29,13 @@ public final class BabyRunSessions {
         // died in the middle of a package command.
         BabyInterruptedRunStore.recoverAfterProcessDeath(appContext);
         registry.addListener(() -> {
-            for (BabyRunSession session : registry.getSessions()) {
+            // getAllSessions: a run whose chip was closed while it was still
+            // stopping must keep getting its bookkeeping.
+            for (BabyRunSession session : registry.getAllSessions()) {
                 if (session.isRunning()) {
                     if (session.getState() == BabyRunSession.State.RUNNING
-                        && session.hasStarted() && !session.markerBegun) {
+                        && session.hasStarted() && !session.markerBegun
+                        && BabyInterruptedRunStore.isPackageCommand(session.command)) {
                         session.markerBegun = true;
                         BabyInterruptedRunStore.begin(appContext, session);
                     }
@@ -35,10 +44,24 @@ public final class BabyRunSessions {
                 if (session.isCompletionHandled()) continue;
                 session.markCompletionHandled();
                 if (!session.hasStarted()) continue;
-                BabyInterruptedRunStore.end(appContext, session, registry.hasRunning());
+                // Only a run that really began the marker ends it: a queued
+                // run that was cancelled never touched dpkg and must not
+                // leave a repair offer.
+                if (session.markerBegun) {
+                    BabyInterruptedRunStore.end(
+                        appContext, session, otherPackageRunLive(session));
+                }
                 recordCompletion(appContext, session);
             }
         });
+    }
+
+    /** Another package run that began its marker and has not finished yet. */
+    private boolean otherPackageRunLive(@NonNull BabyRunSession finished) {
+        for (BabyRunSession other : registry.getAllSessions()) {
+            if (other != finished && other.markerBegun && other.isRunning()) return true;
+        }
+        return false;
     }
 
     /**
@@ -82,7 +105,7 @@ public final class BabyRunSessions {
     }
 
     public void cancelRunning() {
-        for (BabyRunSession session : registry.getSessions()) {
+        for (BabyRunSession session : registry.getAllSessions()) {
             if (session.isRunning()) session.cancel();
         }
     }

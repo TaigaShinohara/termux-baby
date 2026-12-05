@@ -43,6 +43,11 @@ public final class BabyRunSessionRegistry {
         @Override
         public void onStateChanged(@NonNull BabyRunSession session) {
             notifyChanged();
+            // A closed-while-running chip leaves only once it is really over
+            // (the bookkeeping listeners above already ran for it).
+            if (session.isDismissed() && !session.isRunning()) {
+                removeNow(session);
+            }
         }
     };
 
@@ -81,7 +86,48 @@ public final class BabyRunSessionRegistry {
         return session;
     }
 
+    /**
+     * Removes a session from the registry. A run that is still active is NOT
+     * simply detached (that used to lose its completion bookkeeping, release
+     * the wake lock while dpkg was still shutting down and hide it from the
+     * queue): it is {@link #dismiss dismissed} instead.
+     */
     public void remove(@NonNull BabyRunSession session) {
+        if (session.hasStarted() && session.isRunning()) {
+            dismiss(session);
+        } else {
+            removeNow(session);
+        }
+    }
+
+    /**
+     * The user closed the chip. A finished (or never started) session is
+     * removed right away. An active one is stopped through the normal graceful
+     * path and hidden from {@link #getSessions()}, but stays registered until
+     * it reaches a terminal state, so every completion hook still runs and
+     * {@link #hasRunning()} stays true while dpkg shuts down.
+     */
+    public void dismiss(@NonNull BabyRunSession session) {
+        if (session.hasStarted() && session.isRunning()) {
+            session.markDismissed();
+            session.cancel();
+            notifyChanged();
+        } else {
+            session.cancel(); // never started: make sure it never will
+            removeNow(session);
+        }
+    }
+
+    /**
+     * Stops the session through the normal path and calls {@code onStopped}
+     * (main thread) once it is truly finished and its bookkeeping is done.
+     * See {@link BabyRunSession#stopAndAwait}.
+     */
+    public void stopAndAwait(@NonNull BabyRunSession session, @Nullable Runnable onStopped) {
+        session.stopAndAwait(onStopped);
+    }
+
+    private void removeNow(@NonNull BabyRunSession session) {
         boolean removed;
         synchronized (sessions) {
             removed = sessions.remove(session);
@@ -122,7 +168,7 @@ public final class BabyRunSessionRegistry {
         boolean changed = false;
         for (int i = sessions.size() - 1; i >= 0; i--) {
             BabyRunSession session = sessions.get(i);
-            if (!session.isRunning() && session.isFinishedSeen()) {
+            if (!session.isRunning() && (session.isFinishedSeen() || session.isDismissed())) {
                 sessions.remove(i);
                 detach(session);
                 changed = true;
@@ -168,8 +214,21 @@ public final class BabyRunSessionRegistry {
         return null;
     }
 
+    /** Sessions the user can see (dismissed-but-still-stopping runs excluded). */
     @NonNull
     public List<BabyRunSession> getSessions() {
+        synchronized (sessions) {
+            List<BabyRunSession> visible = new ArrayList<>(sessions.size());
+            for (BabyRunSession session : sessions) {
+                if (!session.isDismissed()) visible.add(session);
+            }
+            return Collections.unmodifiableList(visible);
+        }
+    }
+
+    /** Every registered session, including dismissed runs that are still stopping. */
+    @NonNull
+    List<BabyRunSession> getAllSessions() {
         synchronized (sessions) {
             return Collections.unmodifiableList(new ArrayList<>(sessions));
         }
