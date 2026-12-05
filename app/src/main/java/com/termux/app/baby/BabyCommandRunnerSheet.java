@@ -118,6 +118,9 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
             if (changed != session || !isShowing()) return;
             if (!changed.isRunning() && changed.getResult() != null) {
                 renderResult(changed.getResult());
+            } else if (changed.isRunning()) {
+                // Queued -> running -> stopping: keep the headline honest.
+                renderRunningState();
             }
         }
     };
@@ -388,7 +391,20 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
     private void renderRunningState() {
         progressView.setVisibility(View.VISIBLE);
         statusIconView.setVisibility(View.GONE);
-        statusHeadlineView.setText(R.string.baby_runner_running);
+        BabyRunSession current = session;
+        if (current != null && current.isStopping()) {
+            statusHeadlineView.setText(R.string.baby_p1_runner_stopping);
+        } else if (current != null && current.isQueued()) {
+            String waitingFor = current.getWaitingForTitle();
+            if (waitingFor != null) {
+                statusHeadlineView.setText(
+                    getContext().getString(R.string.baby_p1_runner_waiting_for, waitingFor));
+            } else {
+                statusHeadlineView.setText(R.string.baby_p1_runner_waiting);
+            }
+        } else {
+            statusHeadlineView.setText(R.string.baby_runner_running);
+        }
         statusHeadlineView.setTextColor(ContextCompat.getColor(getContext(), R.color.baby_text_primary));
         summaryTextView.setText("");
         summaryTextView.setVisibility(View.GONE);

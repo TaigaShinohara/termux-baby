@@ -19,8 +19,13 @@ public final class BabyRunSessionRegistry {
         void onSessionsChanged();
     }
 
-    /** Finished sessions kept for the bar; older ones are pruned on create. */
-    private static final int MAX_FINISHED_RETAINED = 5;
+    /**
+     * Upper bound on finished sessions the user has not opened yet. Each can
+     * hold ~200 KB of output, so a user who fires many background runs and
+     * never looks at them must not grow memory and chips without limit: past
+     * this cap the OLDEST unseen finished sessions are dropped.
+     */
+    static final int MAX_UNSEEN_FINISHED_RETAINED = 20;
 
     // Guarded by synchronized blocks on `sessions` itself: callbacks are
     // main-thread by construction today, but the registry must not silently
@@ -67,6 +72,7 @@ public final class BabyRunSessionRegistry {
                 nextId++, title, iconResId, command, outputFormat, timeoutSeconds, displayName,
                 sourceId
             );
+            session.registry = this;
             session.addListener(sessionForwarder);
             sessions.add(session);
             pruneLocked();
@@ -82,6 +88,7 @@ public final class BabyRunSessionRegistry {
         }
         if (removed) {
             session.removeListener(sessionForwarder);
+            session.registry = null;
             notifyChanged();
         }
     }
@@ -105,12 +112,11 @@ public final class BabyRunSessionRegistry {
     }
 
     /**
-     * Bounds registry growth without breaking the class contract: a
-     * finished session the user has not seen yet is NEVER pruned — it is
-     * the bar's only record of that result. Seen finished sessions are
-     * dropped, and the cap loop below only ever touches seen ones as
-     * well (each can hold ~192 KB of output). Caller must hold the
-     * sessions lock.
+     * Bounds registry growth. Finished sessions the user has already seen are
+     * dropped; running ones always stay. Finished sessions the user has NOT
+     * seen are kept (they are the bar's only record of that result) up to
+     * {@link #MAX_UNSEEN_FINISHED_RETAINED}, oldest dropped first. Caller must
+     * hold the sessions lock.
      */
     private boolean pruneLocked() {
         boolean changed = false;
@@ -118,25 +124,48 @@ public final class BabyRunSessionRegistry {
             BabyRunSession session = sessions.get(i);
             if (!session.isRunning() && session.isFinishedSeen()) {
                 sessions.remove(i);
-                session.removeListener(sessionForwarder);
+                detach(session);
                 changed = true;
             }
         }
-        int seenFinishedCount = 0;
+        int unseenFinished = 0;
         for (BabyRunSession session : sessions) {
-            if (!session.isRunning() && session.isFinishedSeen()) seenFinishedCount++;
+            if (!session.isRunning()) unseenFinished++;
         }
-        for (int i = 0; i < sessions.size() && seenFinishedCount > MAX_FINISHED_RETAINED; i++) {
+        for (int i = 0; i < sessions.size() && unseenFinished > MAX_UNSEEN_FINISHED_RETAINED; i++) {
             BabyRunSession session = sessions.get(i);
-            if (!session.isRunning() && session.isFinishedSeen()) {
+            if (!session.isRunning()) {
                 sessions.remove(i);
-                session.removeListener(sessionForwarder);
-                seenFinishedCount--;
+                detach(session);
+                unseenFinished--;
                 changed = true;
                 i--;
             }
         }
         return changed;
+    }
+
+    private void detach(@NonNull BabyRunSession session) {
+        session.removeListener(sessionForwarder);
+        session.registry = null;
+    }
+
+    /**
+     * The earlier run this queued session is waiting behind: the oldest
+     * active session that has already left the queue. Null if none.
+     */
+    @Nullable
+    public BabyRunSession findBlocker(@NonNull BabyRunSession waiting) {
+        synchronized (sessions) {
+            for (BabyRunSession session : sessions) {
+                if (session == waiting) break;
+                BabyRunSession.State state = session.getState();
+                if (state == BabyRunSession.State.RUNNING || state == BabyRunSession.State.STOPPING) {
+                    return session;
+                }
+            }
+        }
+        return null;
     }
 
     @NonNull
@@ -157,7 +186,14 @@ public final class BabyRunSessionRegistry {
 
     private void notifyChanged() {
         for (Listener listener : listeners) {
-            listener.onSessionsChanged();
+            try {
+                listener.onSessionsChanged();
+            } catch (Throwable t) {
+                try {
+                    android.util.Log.e("BabyRunSessionRegistry", "listener failed", t);
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 }

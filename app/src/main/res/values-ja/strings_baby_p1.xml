@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Error categories added by the execution-core hardening -->
+    <string name="baby_p1_error_dpkg_interrupted">前のインストールが途中で止まったため、先にその続きを済ませる必要があります。「なおす」をタップしてから、もう一度試してください。</string>
+    <string name="baby_p1_error_lock_held">ほかのインストールがまだ動いています。少し待つか、ほかのターミナルを閉じてから、もう一度試してください。直らない場合はアプリを再起動してください。</string>
+    <string name="baby_p1_error_storage_full">スマホの空き容量が足りません。写真・ダウンロード・使っていないアプリなどを整理してから、もう一度試してください。</string>
+    <string name="baby_p1_error_killed">Androidがこの作業を止めました（電池やメモリの節約のためです）。作業中はアプリを画面に出したままにして、もう一度試してください。</string>
+    <string name="baby_p1_error_package_not_found">そのパッケージが見つかりませんでした。「pkg update」で一覧を更新してから、もう一度試してください。</string>
+
+    <!-- Runner states -->
+    <string name="baby_p1_runner_stopping">安全に止めています…</string>
+    <string name="baby_p1_runner_waiting">順番を待っています…</string>
+    <string name="baby_p1_runner_waiting_for">「%1$s」が終わるのを待っています…</string>
+
+    <!-- Interrupted install / repair offer (for the UI to show) -->
+    <string name="baby_p1_repair_title">インストールのなおし</string>
+    <string name="baby_p1_repair_banner_cancelled">インストールを途中で止めました。「なおす」をタップすると後片付けを済ませ、次のインストールが動くようになります。</string>
+    <string name="baby_p1_repair_banner_timed_out">インストールに時間がかかりすぎて止まりました。「なおす」をタップすると後片付けを済ませ、次のインストールが動くようになります。</string>
+    <string name="baby_p1_repair_banner_died">インストール中にアプリが閉じました。「なおす」をタップすると後片付けを済ませ、次のインストールが動くようになります。</string>
+    <string name="baby_p1_repair_banner_killed">インストール中にAndroidが作業を止めました。「なおす」をタップすると後片付けを済ませ、次のインストールが動くようになります。</string>
+    <string name="baby_p1_repair_banner_dpkg">パッケージの管理が途中の状態です。「なおす」をタップして直しましょう。</string>
+    <string name="baby_p1_repair_action">なおす</string>
+    <string name="baby_p1_repair_dismiss">あとで</string>
+    <string name="baby_p1_stop_install_warning">いま止めると、インストールが途中のままになることがあります。あとで「なおす」で直せます。</string>
+</resources>
