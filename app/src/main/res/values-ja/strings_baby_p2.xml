@@ -23,4 +23,9 @@
     <string name="baby_p2_stop_install_title">このインストールを止めますか？</string>
     <string name="baby_p2_stop_install_keep">つづける</string>
     <string name="baby_p2_repair_update_list">パッケージ一覧を更新</string>
+
+    <!-- Runner: failure copy for a package command that was cut short (timeout, stop, killed) -->
+    <string name="baby_p2_error_timeout_package">時間がかかりすぎたため止めました。インストールや更新の途中だったので、パッケージの状態が中途半端かもしれません。まず「なおす」を押してから、もう一度試してください。</string>
+    <string name="baby_p2_error_killed_package">インストールや更新の途中でAndroidがこの作業を止めました。パッケージの状態が中途半端かもしれません。アプリを画面に出したまま「なおす」を押してから、もう一度試してください。</string>
+    <string name="baby_p2_error_cancelled_package">このインストールや更新を止めました。「なおす」を押して後片付けを終わらせてから、もう一度試してください。</string>
 </resources>

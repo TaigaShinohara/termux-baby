@@ -23,4 +23,9 @@
     <string name="baby_p2_stop_install_title">Stop this install?</string>
     <string name="baby_p2_stop_install_keep">Keep installing</string>
     <string name="baby_p2_repair_update_list">Refresh the package list</string>
+
+    <!-- Runner: failure copy for a package command that was cut short (timeout, stop, killed) -->
+    <string name="baby_p2_error_timeout_package">This took too long and was stopped. Because it was installing or updating, the package system may be half-done. Tap Repair first, then try again.</string>
+    <string name="baby_p2_error_killed_package">Android stopped this task while it was installing or updating, so the package system may be half-done. Keep the app open on screen, tap Repair, then try again.</string>
+    <string name="baby_p2_error_cancelled_package">You stopped this install or update. Tap Repair to finish cleaning up, then try again.</string>
 </resources>
