@@ -17,8 +17,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Stops a terminal session together with everything it started.
@@ -27,10 +28,16 @@ import java.util.concurrent.Executors;
  * Jobs started with {@code &}, {@code nohup} programs and detached children
  * keep running as orphans. The shell is the session leader of its tty, so
  * every process that did not start a new session of its own has
- * {@code sid == shellPid}; processes that did {@code setsid()} (daemons,
- * tmux servers) are found through the parent chain. Both are collected
- * BEFORE the shell dies (afterwards the parent chain is gone), asked to stop
- * with SIGTERM, and killed after a short grace period if still alive.
+ * {@code sid == shellPid}, and everything the shell started is reachable
+ * through the parent chain while it is alive. Both are collected BEFORE the
+ * shell dies (afterwards the parent chain is gone), asked to stop with
+ * SIGTERM, and killed after a short grace period if still alive.
+ *
+ * <p>Limit: a program that <em>daemonized on purpose</em> (forked, the parent
+ * exited and it called {@code setsid()}: sshd, a tmux server, {@code setsid
+ * -f}) was reparented away from the shell when it started, so nothing links
+ * it to the session any more. It cannot be found reliably and keeps running;
+ * the close dialog says so.
  */
 final class TerminalSessionKiller {
 
@@ -53,7 +60,9 @@ final class TerminalSessionKiller {
     }
 
     private static final long GRACE_MS = 1500L;
-    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+    // Scheduled, so the SIGKILL sweep of one session never blocks (sleeps on)
+    // the worker that the next closed session needs right away.
+    private static final ScheduledExecutorService EXECUTOR = Executors.newScheduledThreadPool(1, r -> {
         Thread t = new Thread(r, "session-killer");
         t.setDaemon(true);
         return t;
@@ -73,10 +82,10 @@ final class TerminalSessionKiller {
             session.finishIfRunning();
             return;
         }
-        // The shell's own death must not wait for a /proc scan: kill it from
-        // here so the exit is observed promptly, and let the worker clean up.
-        // Descendants are snapshotted first on the worker, then the shell is
-        // killed there as well; if the worker cannot start, fall back below.
+        // Descendants must be snapshotted BEFORE the shell dies (the parent
+        // chain disappears with it), so the worker scans, then kills the shell
+        // straight away; nothing on this path sleeps. If the worker cannot
+        // start, fall back to the plain shell kill.
         try {
             EXECUTOR.execute(() -> killTree(shellPid));
         } catch (RuntimeException e) {
@@ -100,12 +109,17 @@ final class TerminalSessionKiller {
 
         if (targets.isEmpty()) return;
         try {
-            Thread.sleep(GRACE_MS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            EXECUTOR.schedule(() -> sweep(targets), GRACE_MS, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            sweep(targets);
         }
-        // Whatever ignored SIGTERM goes now. Only the very same processes
-        // (pid AND start time) are touched, never a reused pid.
+    }
+
+    /**
+     * Whatever ignored SIGTERM goes now. Only the very same processes (pid
+     * AND start time) are touched, never a reused pid.
+     */
+    private static void sweep(@NonNull List<Proc> targets) {
         List<Proc> after = readAllProcs();
         for (Proc p : targets) {
             for (Proc q : after) {

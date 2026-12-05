@@ -20,4 +20,7 @@
 
     <!-- Onboarding replay opened from Settings while in Terminal mode -->
     <string name="baby_p4_onboarding_done">Done</string>
+
+    <!-- Round 3: Easy Home header when the shell is broken and nothing installs -->
+    <string name="baby_r3_status_needs_repair">Needs repair · tap to fix</string>
 </resources>

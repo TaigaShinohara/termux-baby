@@ -186,7 +186,16 @@ jobs:
         run: |
           mapfile -t files < <(find dist -type f | sort)
           test "${#files[@]}" -gt 0
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          # Never attach to a release that is already public: the files were
+          # not verified when it went out, and --clobber would replace live
+          # assets. Create the release as a draft here; do not create it in
+          # the GitHub UI before the tag build has finished.
+          if state=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$state" != "true" ]; then
+              echo "::error::Release $GITHUB_REF_NAME is already published. Not uploading to it. Delete it or convert it to a draft, then re-run this workflow."
+              exit 1
+            fi
+          else
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "$GITHUB_REF_NAME" --generate-notes
           fi

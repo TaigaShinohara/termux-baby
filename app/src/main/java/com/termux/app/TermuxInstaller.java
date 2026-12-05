@@ -303,6 +303,31 @@ final class TermuxInstaller {
         startInstall(activity, whenDone, false);
     }
 
+    /** True while a bootstrap install or repair is running (any activity may be waiting for it). */
+    static boolean isInstallRunning() {
+        return INSTALL_COORDINATOR.isRunning();
+    }
+
+    /**
+     * Lets an activity that did NOT start the work take part in it, whatever
+     * the number of open terminal sessions: shows a failure that was parked
+     * while no activity was alive, or joins a running install or repair (with
+     * a progress dialog; success and failure then reach this activity).
+     * Never inspects or touches the prefix.
+     *
+     * @return true when this activity is now waiting for, or just reported, an install
+     */
+    static boolean joinRunningInstallOrReportFailure(final Activity activity, final Runnable whenDone) {
+        if (consumePendingFailure(activity, whenDone)) return true;
+        final InstallWaiter joining = new InstallWaiter(activity, whenDone);
+        if (INSTALL_COORDINATOR.joinIfRunning(joining)) {
+            Logger.logInfo(LOG_TAG, "A bootstrap install is already running; waiting for it.");
+            attachProgress(joining);
+            return true;
+        }
+        return false;
+    }
+
     /** Shows a failure that happened while no activity was alive; true when there was one. */
     static boolean consumePendingFailure(final Activity activity, final Runnable whenDone) {
         final PendingFailure pending = sPendingFailure;
@@ -823,9 +848,13 @@ final class TermuxInstaller {
                 body += "\n\n" + activity.getString(R.string.baby_p4_bootstrap_no_space);
             }
             showDialog(activity, new AlertDialog.Builder(activity).setTitle(R.string.bootstrap_error_title).setMessage(body)
-                .setNegativeButton(R.string.bootstrap_error_abort, (dialog, which) -> {
+                .setNegativeButton(wasRepair ? R.string.baby_p4_repair_keep : R.string.bootstrap_error_abort,
+                    (dialog, which) -> {
                     dialog.dismiss();
-                    activity.finish();
+                    // A failed repair leaves the old prefix in place and the
+                    // app usable: keep it as is instead of closing the app.
+                    if (wasRepair) whenDone.run();
+                    else activity.finish();
                 })
                 .setPositiveButton(R.string.bootstrap_error_try_again, (dialog, which) -> {
                     dialog.dismiss();
