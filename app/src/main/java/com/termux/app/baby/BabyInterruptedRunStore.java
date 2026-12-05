@@ -84,7 +84,15 @@ public final class BabyInterruptedRunStore {
         java.util.Arrays.asList(
             "install", "reinstall", "upgrade", "update", "remove", "purge", "autoremove",
             "full-upgrade", "dist-upgrade", "add", "uninstall", "rem", "del", "rm", "autopurge",
-            "auto-remove", "safe-upgrade"));
+            "auto-remove", "safe-upgrade",
+            // Termux `pkg` short aliases (see `pkg help`): install, reinstall, uninstall,
+            // upgrade, update.
+            "i", "in", "ins", "rei", "un", "uni", "up", "upg", "upd"));
+
+    /** Options of pkg/apt/apt-get whose value is the next word (e.g. {@code -o X=Y}). */
+    private static final java.util.Set<String> OPTIONS_WITH_VALUE = new java.util.HashSet<>(
+        java.util.Arrays.asList("-o", "-c", "-t", "-a", "--option", "--config-file",
+            "--target-release", "--host-architecture"));
 
     /** {@code dpkg} options that install, configure or remove packages. */
     private static final java.util.Set<String> DPKG_OPTIONS = new java.util.HashSet<>(
@@ -225,7 +233,12 @@ public final class BabyInterruptedRunStore {
     private static String firstVerb(@NonNull String[] words) {
         for (int i = 1; i < words.length; i++) {
             String w = words[i];
-            if (w.isEmpty() || w.startsWith("-")) continue;
+            if (w.isEmpty()) continue;
+            if (w.startsWith("-")) {
+                // `apt-get -o Dpkg::Options::=x install y`: the option's value is not the verb.
+                if (OPTIONS_WITH_VALUE.contains(w)) i++;
+                continue;
+            }
             return w.replaceAll("^[\"']+|[\"']+$", "");
         }
         return null;

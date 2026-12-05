@@ -2770,6 +2770,9 @@ public final class BabyActionCatalog {
         if (isVettedCatalogCommand(command) || isPythonCalcTemplate(command.trim())) return null;
         // A wall of text cannot be read reliably: ask.
         if (command.length() > MAX_ASSESSED_LENGTH) return "very long command";
+        // A carriage return is an ordinary character to the shell but looks like a line break or
+        // a blank to a reader (and to the lexer below), so it can hide what really runs: ask.
+        if (command.indexOf('\r') >= 0) return "unreadable command";
         String skeleton = templateSkeleton(command);
         String subject = skeleton != null ? skeleton : command;
         try {

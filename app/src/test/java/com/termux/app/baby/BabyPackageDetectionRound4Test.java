@@ -84,4 +84,16 @@ public class BabyPackageDetectionRound4Test {
         assertFalse(BabyInterruptedRunStore.isLongRunningCommand("   "));
         assertTrue(BabyInterruptedRunStore.isLongRunningCommand("pkg install x"));
     }
+
+    /** Final verification MEDIUM-4: pkg short aliases and apt option values. */
+    @Test
+    public void pkgShortAliasesAndOptionValues_arePackageCommands() {
+        String[] modifying = {
+            "pkg up -y", "pkg upg", "pkg upd", "pkg i git", "pkg in git", "pkg ins git",
+            "pkg rei git", "pkg un vim", "pkg uni vim",
+            "apt-get -o Dpkg::Options::=--force-confold install x",
+            "apt -t stable install x"
+        };
+        for (String c : modifying) check(c, true, true);
+    }
 }
