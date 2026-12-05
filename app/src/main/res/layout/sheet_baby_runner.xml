@@ -173,7 +173,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
                 android:layout_weight="1"
-                android:accessibilityLiveRegion="polite"
+                android:accessibilityLiveRegion="none"
                 android:text="@string/baby_runner_running"
                 android:textAppearance="@style/TextAppearance.Baby.Title" />
         </LinearLayout>
@@ -183,7 +183,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:accessibilityLiveRegion="polite"
+            android:accessibilityLiveRegion="none"
             android:textAppearance="@style/TextAppearance.Baby.Body"
             android:visibility="gone" />
 
@@ -212,6 +212,15 @@
         android:visibility="gone"
         app:icon="@drawable/ic_baby_install"
         app:iconGravity="textStart" />
+
+    <!-- "Not now" for the repair offer (clears it, closes the sheet). -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/runner_repair_dismiss_button"
+        style="@style/Widget.Baby.TextButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/baby_p1_repair_dismiss"
+        android:visibility="gone" />
 
     <!-- Raw output, one tap away (learning step 2: pair the command with
          its real result) but COLLAPSED by default: shown always-visible,

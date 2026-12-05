@@ -130,7 +130,11 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
             desc.setText(toolDesc);
             commandView.setText(tool.buildInstallCommand());
 
-            boolean installed = isInstalled(tool.binaryName);
+            // While its install is still running the binary may already exist
+            // (python3 appears before configure finishes): keep saying
+            // "Installing…" instead of flipping to "Installed" half-way.
+            boolean installingNow = isInstalling("install:" + tool.packageName);
+            boolean installed = !installingNow && isInstalled(tool.binaryName);
             if (installed) {
                 installedBadge.setVisibility(View.VISIBLE);
                 if (tool.tryCommand != null) {
@@ -154,7 +158,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
                 actionButton.setContentDescription(
                     getContext().getString(R.string.baby_installer_install) + " " + toolName
                 );
-                if (isInstalling("install:" + tool.packageName)) {
+                if (installingNow) {
                     markInstalling(actionButton);
                 } else {
                     actionButton.setOnClickListener(v -> {
@@ -201,7 +205,8 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
             // command is reviewable on the run screen before it starts).
             commandView.setText(R.string.baby_installer_agent_command_note);
 
-            boolean installed = isInstalled(agent.binaryName);
+            boolean installingNow = isInstalling("agent:" + agent.id);
+            boolean installed = !installingNow && isInstalled(agent.binaryName);
             actionButton.setVisibility(View.VISIBLE);
             if (installed) {
                 installedBadge.setVisibility(View.VISIBLE);
@@ -220,7 +225,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
                 actionButton.setContentDescription(
                     getContext().getString(R.string.baby_installer_install) + " " + agentName
                 );
-                if (isInstalling("agent:" + agent.id)) {
+                if (installingNow) {
                     markInstalling(actionButton);
                 } else {
                     actionButton.setOnClickListener(v -> {
