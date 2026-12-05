@@ -113,8 +113,15 @@ public class TermuxActivityBootstrapWiringTest {
         Field shellManager = TermuxService.class.getDeclaredField("mShellManager");
         shellManager.setAccessible(true);
         shellManager.set(service, com.termux.shared.termux.shell.TermuxShellManager.init(activity.getApplicationContext()));
-        activity.onServiceConnected(new ComponentName(activity, TermuxService.class),
-            service.onBind(new Intent(activity, TermuxService.class)));
+        try {
+            activity.onServiceConnected(new ComponentName(activity, TermuxService.class),
+                service.onBind(new Intent(activity, TermuxService.class)));
+        } catch (RuntimeException e) {
+            // Surface the real stack in the CI log (the runner prints only the test frame).
+            java.io.StringWriter trace = new java.io.StringWriter();
+            e.printStackTrace(new java.io.PrintWriter(trace));
+            throw new AssertionError("onServiceConnected threw: " + trace, e);
+        }
         ShadowLooper.idleMainLooper();
 
         assertTrue("the activity waits for the install", getBooleanField(activity, "mIsBootstrapSetupRunning"));
