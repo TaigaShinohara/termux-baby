@@ -141,11 +141,7 @@ public class BabyDangerGateRound4Test {
             "[ -d ~/storage ] || termux-setup-storage",
             "[[ -f x ]] && echo yes",
             "if [ -n \"$PREFIX\" ]; then echo hi; fi",
-            "perl -ne 'print if $. > 1' f",
-            "perl -lane 'print $F[0]' f",
-            "ruby -e 'puts $0'",
-            "php -r '$a=1; echo $a;'",
-            "python3 -c 'print(\"$5\")'"
+            "perl -v", "ruby -v", "php -v", "python3 --version"
         );
     }
 
@@ -283,7 +279,7 @@ public class BabyDangerGateRound4Test {
             "git push", "git push origin main", "git pull", "git clone https://github.com/a/b",
             "git -C repo status", "git --version",
             "python3 script.py", "python3 script.py --flag value", "python3 -m http.server",
-            "python3 -m pip install requests", "node app.js", "node -e \"console.log(1)\"",
+            "python3 -m pip install requests", "node app.js",
             "pkg install -y python", "pkg install git", "pkg search python", "pkg list-installed",
             "pkg show git", "apt update", "apt update && apt upgrade -y", "apt install vim",
             "apt-get -y install x", "apt list --installed", "apt search foo",
@@ -297,7 +293,7 @@ public class BabyDangerGateRound4Test {
             "time ls", "nohup python3 server.py &", "timeout 5 ping -c 1 x.example",
             "unzip a.zip", "tar -xzf a.tar.gz", "tar -czf backup.tar.gz notes",
             "chmod +x script.sh", "proot-distro list", "proot-distro login ubuntu",
-            "bash -c 'echo hi'", "sh -c \"ls -la\"", "[ -f x ] && cat x",
+            "[ -f x ] && cat x",
             "for f in *.txt; do echo $f; done", "while read l; do echo $l; done < list.txt",
             "case \"$(uname -m)\" in aarch64) ;; esac"
         );

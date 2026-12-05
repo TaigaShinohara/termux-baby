@@ -258,7 +258,6 @@ public class BabyDangerBypassTest {
             "curl -fsS https://ifconfig.me | head -c 100",
             "curl -fsS https://x.example/data.json | python3 script.py",
             "curl -fsS https://x.example/data.json | python3 -m json.tool",
-            "curl -fsS https://x.example/data.json | python3 -c 'import sys; print(sys.stdin.read())'",
             "curl -fsS https://x.example/data.json | node script.js",
             "curl -fsS https://x.example/data.json | perl script.pl",
             "curl -fsS https://x.example/data.json | jq .",
@@ -277,15 +276,12 @@ public class BabyDangerBypassTest {
             "time ls",
             "stdbuf -oL python3 -u app.py",
             "python3 script.py",
-            "python3 -c 'print(1+2)'",
             "node app.js",
             "perl -v",
             "ruby -v",
             "php -v",
             "sh script.sh",
             "bash script.sh arg",
-            "bash -c 'echo hi'",
-            "sh -c 'ls -la'",
             "source ~/.bashrc",
             ". ~/.bashrc"
         );

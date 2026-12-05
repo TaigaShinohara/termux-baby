@@ -148,23 +148,13 @@ public class BabyDangerGateRound3Test {
             "python -c 'import subprocess; subprocess.run([\"id\"])'",
             "lua -e 'os.execute(\"id\")'"
         );
-        calm(
-            "python3 -c \"print(1+1)\"",
-            "python3 -c \"import sys; print(sys.version)\"",
-            "node -e \"console.log(1+1)\"",
-            "perl -e 'print \"hi\\n\"'",
-            "ruby -e 'puts 1+1'",
-            "php -r 'echo 1+1;'"
-        );
+        // R5 (owner decision, safety over fewer prompts): even harmless-looking inline code
+        // asks now; the former calm one-liners moved to BabyDangerGateRound5Test.
     }
 
     @Test
     public void quotedOperators_doNotSplitCommands() {
         calm(
-            "python3 -c \"import sys; print(1)\"",
-            "python3 -c \"import sys; print(sys.argv[0])\"",
-            "python3 -c \"import os; print(os.environ['HOME'])\"",
-            "python3 -c 'import sys; print(sys.version_info[:2])'",
             "git commit -m \"wip; [skip ci]\"",
             "git commit -m 'fix: a && b | c'",
             "grep -E \"zsh|bash\" /etc/shells",

@@ -1079,6 +1079,10 @@ public final class BabyActionCatalog {
         for (AgentSpec agent : getInstallableAgents()) {
             if (agent.installCommand.equals(trimmed)) return true;
         }
+        // The shipped "try it" commands of the installable tools (some are python3 -c one-liners).
+        for (ToolSpec tool : getInstallableTools()) {
+            if (tool.tryCommand != null && tool.tryCommand.equals(trimmed)) return true;
+        }
         return false;
     }
 
@@ -1982,6 +1986,9 @@ public final class BabyActionCatalog {
             case "chmod":
                 for (Word a : args) if (a.value.startsWith("-") || a.live || a.glob) return false;
                 return true;
+            case "cp": case "mv": case "ln": case "install":
+                // Round 5: copying is everyday work; only a protected destination asks.
+                return protectedDestination(name, args) == null;
             case "source": case ".":
                 return false;
             case "time": case "nohup": case "nice": case "timeout": case "xargs":
@@ -2774,6 +2781,8 @@ public final class BabyActionCatalog {
         // a blank to a reader (and to the lexer below), so it can hide what really runs: ask.
         if (command.indexOf('\r') >= 0) return "unreadable command";
         String skeleton = templateSkeleton(command);
+        // The shipped calculator template (python3 -c with one quoted expression) is vetted.
+        if (PYTHON_CALC_SKELETON.equals(skeleton)) return null;
         String subject = skeleton != null ? skeleton : command;
         try {
             return assessDangerNormalized(subject, patterns, 0);
@@ -2850,6 +2859,10 @@ public final class BabyActionCatalog {
             String inner = assessDangerNormalized(body, patterns, depth + 1);
             if (inner != null) return inner;
         }
+        // Round 5: inline code, write-then-run, protected places, code-carrying variables and
+        // options. Runs before the allowlist so that nothing here can be waved through.
+        String strict = strictDanger(lx, new StrictState(), depth);
+        if (strict != null) return strict;
         // Round 4: a line made only of simple, known-safe commands never warns here (the
         // user's own word list was applied above).
         if (isAllowlisted(lx, depth)) return null;
@@ -3223,6 +3236,782 @@ public final class BabyActionCatalog {
             }
         }
         return null;
+    }
+
+    // ---------------------------------------------------------------------
+    // Round 5: strict gate (inline code, write-then-run, protected places, code-carrying
+    // variables and options). Product decision: safety over fewer prompts. Beginners are the
+    // audience, so an extra confirmation for an advanced pattern is acceptable; a quiet bypass
+    // is not. This pass reads the lexed words (quotes already removed) of every command on the
+    // line, in order, before the allowlist can wave the line through.
+    // ---------------------------------------------------------------------
+
+    /** Label for inline interpreter code ({@code python -c}, {@code node -e}, {@code sh -c} ...). */
+    public static final String INLINE_CODE_LABEL = "runs code the app can't check";
+    /** Label for a line that creates or changes a file and then runs something. */
+    public static final String WRITE_THEN_RUN_LABEL = "writes a file, then runs something";
+    /** Label for a write into a protected folder reached through {@code cd}. */
+    public static final String PROTECTED_CWD_LABEL = "writes inside a protected folder";
+
+    private static final String PYTHON_CALC_SKELETON = "python3 -c x x";
+    private static final String PREFIX_PATH = "/data/data/com.termux/files/usr";
+
+    /** Wrappers whose own options and values are skipped to find the command they run. */
+    private static final java.util.Set<String> STRICT_WRAPPERS = new java.util.HashSet<>(
+        Arrays.asList("env", "command", "builtin", "exec", "nohup", "nice", "ionice", "time",
+            "timeout", "stdbuf", "xargs", "setsid", "sudo", "doas", "unbuffer", "fakeroot",
+            "busybox", "watch", "flock", "chroot", "proot", "termux-chroot", "taskset", "chrt",
+            "strace", "ltrace", "script", "coproc", "nocorrect", "noglob", "su-exec"));
+    /** Options of a wrapper that take their value as the next word. */
+    private static final java.util.Map<String, java.util.Set<String>> WRAPPER_VALUE_OPTIONS =
+        new HashMap<>();
+    static {
+        WRAPPER_VALUE_OPTIONS.put("xargs", new java.util.HashSet<>(
+            Arrays.asList("-i", "-l", "-n", "-p", "-d", "-e", "-s", "-a", "-I", "-L", "-P", "-E",
+                "-d")));
+        WRAPPER_VALUE_OPTIONS.put("sudo", new java.util.HashSet<>(
+            Arrays.asList("-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D")));
+        WRAPPER_VALUE_OPTIONS.put("doas", new java.util.HashSet<>(Arrays.asList("-u", "-C")));
+        WRAPPER_VALUE_OPTIONS.put("env", new java.util.HashSet<>(Arrays.asList("-u", "-C")));
+        WRAPPER_VALUE_OPTIONS.put("timeout", new java.util.HashSet<>(Arrays.asList("-k", "-s")));
+        WRAPPER_VALUE_OPTIONS.put("flock", new java.util.HashSet<>(Arrays.asList("-w", "-E")));
+        WRAPPER_VALUE_OPTIONS.put("strace", new java.util.HashSet<>(
+            Arrays.asList("-e", "-o", "-p", "-s", "-u")));
+    }
+    /** Variables (and prefixes, ending in "_" or listed in full) whose value a program runs as code. */
+    private static final java.util.Set<String> CODE_CARRYING_VARS = new java.util.HashSet<>(
+        Arrays.asList("editor", "visual", "pager", "manpager", "browser", "bash_env", "env",
+            "prompt_command", "ps1", "ps2", "ps4", "shellopts", "bashopts", "ssh_askpass",
+            "goflags", "makeflags", "gnumakeflags", "java_tool_options", "_java_options",
+            "jdk_java_options", "fcedit", "mailcap", "pythonstartup", "pythonpath", "pythonhome",
+            "pythonbreakpoint", "pythoninspect", "pythonexecutable", "node_options", "node_path",
+            "node_extra_ca_certs", "lessopen", "lessclose", "lesskey", "pip_index_url",
+            "pip_extra_index_url", "pip_find_links", "pip_config_file"));
+    private static final String[] CODE_CARRYING_VAR_PREFIXES = {
+        "git_", "ld_", "dyld_", "npm_config_", "bash_func", "lua_init", "perl5", "ruby", "sudo_",
+        "rustc_", "cargo_"};
+
+    private static final java.util.Set<String> STRICT_QUIET = new java.util.HashSet<>(
+        Arrays.asList("cp", "mv", "ln", "install", "touch", "mkdir", "rmdir", "tee", "chmod",
+            "chown", "chgrp", "grep", "egrep", "fgrep", "rg", "sed", "gsed", "awk", "gawk", "mawk",
+            "nawk", "git", "find", "pkg", "apt", "apt-get", "aptitude", "dpkg", "apt-cache",
+            "curl", "wget", "aria2c", "scp", "rsync", "cd", "pushd", "popd", "rm", "shred",
+            "unlink", "truncate", "alias", "unalias", "local", "declare", "typeset", "readonly",
+            "set", "shopt", "umask", "ulimit", "kill", "killall", "pkill", "pgrep", "dd", "patch",
+            "xclip", "fd", "ssh-keygen", "ssh-add", "gpg", "tmux", "screen", "diff3", "sdiff",
+            "base64", "openssl", "sqlite3", "ssh", "sftp", "ftp", "adb", "7z", "7za", "unrar",
+            "unar", "bsdtar", "gunzip", "bunzip2", "unxz", "unzstd", "zstd", "lz4", "less",
+            "more", "tmate", "ranger", "mc", "lazygit", "tig", "gh", "glab", "termux-reload-settings"));
+    private static final java.util.Set<String> PACKAGE_RUNNERS = new java.util.HashSet<>(
+        Arrays.asList("npm", "npx", "pnpm", "yarn", "pip", "pip3", "pipx", "cargo", "go", "bun",
+            "deno", "uv", "poetry", "gem", "bundle", "composer", "pkg", "apt", "apt-get",
+            "aptitude"));
+    private static final java.util.Set<String> SQLITE_CALM_DOT_COMMANDS = new java.util.HashSet<>(
+        Arrays.asList(".tables", ".table", ".schema", ".quit", ".exit", ".help", ".headers",
+            ".header", ".mode", ".dump", ".databases", ".indexes", ".show", ".timer", ".width",
+            ".fullschema", ".separator", ".nullvalue", ".stats", ".dbinfo", ".lint", ".eqp",
+            ".explain"));
+    private static final java.util.regex.Pattern ARG_RUNS_SHELL_TEXT =
+        java.util.regex.Pattern.compile(
+            "\\|\\s*&?\\s*(?:sudo\\s+)?(?:\\S*/)?(?:ba|z|da|k|a)?sh\\b"
+                + "|\\b(?:curl|wget)\\b[^|;&]*://"
+                + "|\\$\\(\\s*(?:curl|wget)|\\b(?:ba|z|da)?sh\\s+-c\\b|\\bnc\\s+-e\\b",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern SCRIPT_FILE =
+        java.util.regex.Pattern.compile(
+            ".*\\.(py|pyw|js|mjs|cjs|ts|pl|pm|rb|php|lua|tcl|jl|r|sh|scm)$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern GIT_DANGEROUS_CONFIG_KEY =
+        java.util.regex.Pattern.compile(
+            "core\\.(sshcommand|pager|editor|fsmonitor|hookspath|askpass|gitproxy|"
+                + "alternaterefscommand)|sequence\\.editor|diff\\.external|credential\\..*helper"
+                + "|credential\\.helper|gpg\\..*program|.*\\.(textconv|cmd|command|driver|program"
+                + "|path)|filter\\..*|web\\.browser|browser\\..*|pager\\..*|include.*"
+                + "|difftool\\..*|mergetool\\..*|merge\\..*|protocol\\..*\\.allow|url\\..*",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static final class StrictState {
+        /** A file was created or changed earlier on this line. */
+        boolean wrote;
+        /** ... and its content came from outside (download, clone, archive). */
+        boolean fetched;
+        /** A {@code cd} went into (or may have gone into) a protected folder. */
+        boolean cwdProtected;
+    }
+
+    @Nullable
+    private static String strictDanger(@NonNull Lexed lx, @NonNull StrictState st, int depth) {
+        if (depth > MAX_PAYLOAD_DEPTH) return GENERIC_DANGER_LABEL;
+        for (String inner : lx.substitutions) {
+            String r = strictDanger(lex(inner), st, depth + 1);
+            if (r != null) return r;
+        }
+        for (Cmd cmd : lx.commands) {
+            String r = strictCommand(cmd.words, st, depth);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private static boolean harmlessRedirectTarget(@NonNull String t) {
+        String v = t.toLowerCase(Locale.US);
+        return v.equals("/dev/null") || v.equals("/dev/stdout") || v.equals("/dev/stderr")
+            || v.equals("/dev/tty") || v.matches("/dev/fd/\\d+") || v.matches("&?(\\d+|-)");
+    }
+
+    /** {@code NAME=...}, also when the value was quoted ({@code EDITOR='x; y'}). */
+    private static boolean isAssignmentLike(@NonNull Word w) {
+        return !w.redirect && w.value.matches("(?s)[A-Za-z_][A-Za-z0-9_]*=.*");
+    }
+
+    @Nullable
+    private static String codeCarryingAssignment(@NonNull String assignment) {
+        int eq = assignment.indexOf('=');
+        if (eq <= 0) return null;
+        String name = assignment.substring(0, eq).toLowerCase(Locale.US);
+        if (!name.matches("[a-z_][a-z0-9_]*")) return null;
+        boolean bad = CODE_CARRYING_VARS.contains(name);
+        for (String prefix : CODE_CARRYING_VAR_PREFIXES) {
+            if (name.startsWith(prefix)) bad = true;
+        }
+        return bad ? assignment.substring(0, eq).toUpperCase(Locale.US) + "=... can run code" : null;
+    }
+
+    /** One simple command of the line, judged with what the earlier commands did. */
+    @Nullable
+    private static String strictCommand(
+        @NonNull List<Word> words, @NonNull StrictState st, int depth) {
+        // Redirects: collect what is written, drop the operator words.
+        List<Word> rest = new ArrayList<>();
+        List<String> redirectWrites = new ArrayList<>();
+        for (int i = 0; i < words.size(); i++) {
+            Word w = words.get(i);
+            if (!w.redirect) {
+                rest.add(w);
+                continue;
+            }
+            String op = w.value.replaceFirst("^\\d+", "");
+            if (i + 1 >= words.size()) break;
+            Word target = words.get(++i);
+            boolean writes = op.startsWith(">") || op.startsWith("&>") || op.equals("<>");
+            if (writes && !harmlessRedirectTarget(target.value)) redirectWrites.add(target.value);
+        }
+        // Leading assignments and control words.
+        int idx = 0;
+        for (int guard = 0; guard < 8; guard++) {
+            int before = idx;
+            while (idx < rest.size() && isAssignmentLike(rest.get(idx))) {
+                String bad = codeCarryingAssignment(rest.get(idx).value);
+                if (bad != null) return bad;
+                idx++;
+            }
+            if (idx >= rest.size()) break;
+            idx += commandStart(rest.subList(idx, rest.size()));
+            if (idx == before) break;
+        }
+        boolean writesNow = !redirectWrites.isEmpty();
+        boolean fetchNow = false;
+        String name = "";
+        boolean dynamicCommand = false;
+        boolean hasCommand = idx < rest.size();
+        List<Word> args = new ArrayList<>();
+        Word first = null;
+        if (hasCommand) {
+            // Look through wrappers (env, nohup, timeout, xargs ...).
+            while (idx < rest.size()) {
+                Word w = rest.get(idx);
+                if (w.live) break;
+                String nm = baseName(w.value).toLowerCase(Locale.US);
+                if (!STRICT_WRAPPERS.contains(nm)) break;
+                java.util.Set<String> valueOptions = WRAPPER_VALUE_OPTIONS.get(nm);
+                idx++;
+                boolean lockfilePending = nm.equals("flock");
+                while (idx < rest.size()) {
+                    Word a = rest.get(idx);
+                    String v = a.value;
+                    if (isAssignmentLike(a)) {
+                        String bad = codeCarryingAssignment(v);
+                        if (bad != null) return bad;
+                        idx++;
+                    } else if (v.equals("--")) {
+                        idx++;
+                        break;
+                    } else if (v.startsWith("-") && v.length() > 1) {
+                        String lv = v.toLowerCase(Locale.US);
+                        if (nm.equals("env") && (lv.startsWith("-s") || lv.startsWith("--split"))) {
+                            return INLINE_CODE_LABEL;
+                        }
+                        if ((nm.equals("flock") || nm.equals("script") || nm.equals("watch"))
+                            && (v.equals("-c") || lv.startsWith("--command"))) {
+                            return INLINE_CODE_LABEL;
+                        }
+                        idx++;
+                        if (valueOptions != null && valueOptions.contains(v) && idx < rest.size()) {
+                            idx++;
+                        }
+                    } else if (v.matches("[0-9.]+[smhd]?")) {
+                        idx++;
+                    } else if (lockfilePending && !a.live) {
+                        lockfilePending = false;
+                        idx++;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if (idx < rest.size()) {
+                first = rest.get(idx);
+                name = baseName(first.value).toLowerCase(Locale.US);
+                // $PREFIX/bin/python3 names a program; $x or $(..) or `..` as the program does not.
+                String base = baseName(first.value);
+                dynamicCommand = first.live && (base.indexOf('$') >= 0 || base.indexOf('`') >= 0
+                    || base.indexOf('(') >= 0 || first.value.indexOf('/') < 0);
+                args = new ArrayList<>(rest.subList(idx + 1, rest.size()));
+            } else {
+                hasCommand = false;
+            }
+        }
+        // Variables the command carries to the program: export X=..., declare X=..., env X=...
+        if (hasCommand && (name.equals("export") || name.equals("declare") || name.equals("typeset")
+            || name.equals("local") || name.equals("readonly"))) {
+            for (Word a : args) {
+                String bad = codeCarryingAssignment(a.value);
+                if (bad != null) return bad;
+            }
+        }
+        if (hasCommand && !dynamicCommand) {
+            String label = codeCarrierLabel(name, args, words);
+            if (label != null) return label;
+            if (name.equals("find")) {
+                for (int i = 0; i < args.size(); i++) {
+                    String v = args.get(i).value;
+                    if (v.equals("-exec") || v.equals("-execdir") || v.equals("-ok")
+                        || v.equals("-okdir")) {
+                        List<Word> inner = new ArrayList<>();
+                        int j = i + 1;
+                        while (j < args.size() && !args.get(j).value.equals(";")
+                            && !args.get(j).value.equals("+")) {
+                            inner.add(args.get(j));
+                            j++;
+                        }
+                        if (!inner.isEmpty()) {
+                            String r = strictCommand(inner, st, depth + 1);
+                            if (r != null) return r;
+                        }
+                        i = j;
+                    }
+                }
+            }
+        }
+        // What this command writes.
+        int kind = hasCommand && !dynamicCommand ? writeKind(name, args) : 0;
+        if (kind == 2) fetchNow = true;
+        if (kind > 0) writesNow = true;
+        boolean createsNow = writesNow
+            || (hasCommand && (name.equals("touch") || name.equals("mkdir")));
+        // Write, then run.
+        if (hasCommand && st.wrote && runsSomething(name, args, first, dynamicCommand, st)) {
+            return WRITE_THEN_RUN_LABEL;
+        }
+        // Protected places: through cd, or as the destination of a copy.
+        if (st.cwdProtected && createsNow) return PROTECTED_CWD_LABEL;
+        if (hasCommand && !dynamicCommand) {
+            String protectedDest = protectedDestination(name, args);
+            if (protectedDest != null) return name + " writes " + protectedDest;
+            if (name.equals("cd") || name.equals("pushd") || name.equals("chdir")) {
+                trackCd(args, st);
+            }
+        }
+        // Unknown programs that were handed text which downloads or pipes into a shell.
+        if (hasCommand && !dynamicCommand && !isQuietProgram(name)) {
+            for (Word a : args) {
+                if (ARG_RUNS_SHELL_TEXT.matcher(a.value).find()) {
+                    return name + " is given commands";
+                }
+            }
+        }
+        if (writesNow) st.wrote = true;
+        if (fetchNow) st.fetched = true;
+        return null;
+    }
+
+    private static boolean isQuietProgram(@NonNull String name) {
+        if (PLAIN_PROGRAMS.contains(name) || STRICT_QUIET.contains(name)) return true;
+        return name.startsWith("termux-") && !name.equals("termux-reset")
+            && !name.equals("termux-chroot");
+    }
+
+    /** Labels for programs that run code from their own arguments or options. Null = none. */
+    @Nullable
+    private static String codeCarrierLabel(
+        @NonNull String name, @NonNull List<Word> args, @NonNull List<Word> allWords) {
+        if (isInterpreter(name) && interpreterInlineCode(name, args)) return INLINE_CODE_LABEL;
+        if (isShellLike(name) && !name.equals("source") && !name.equals(".")
+            && !name.equals("eval") && shellInlineCode(name, args)) {
+            return INLINE_CODE_LABEL;
+        }
+        switch (name) {
+            case "git": {
+                String verb = null;
+                for (int i = 0; i < args.size(); i++) {
+                    String v = args.get(i).value;
+                    String lv = v.toLowerCase(Locale.US);
+                    if (verb == null) {
+                        if (v.equals("-c") || (v.startsWith("-c") && v.indexOf('=') > 0)
+                            || lv.startsWith("--config-env") || lv.startsWith("--exec-path")) {
+                            return "git -c";
+                        }
+                        if (v.equals("-C") || v.equals("--git-dir") || v.equals("--work-tree")
+                            || v.equals("--namespace")) {
+                            i++;
+                            continue;
+                        }
+                        if (v.startsWith("-")) continue;
+                        verb = v;
+                        continue;
+                    }
+                    if (lv.startsWith("--config") || lv.startsWith("--upload-pack")
+                        || lv.startsWith("--receive-pack") || lv.startsWith("--exec=")
+                        || lv.equals("--exec") || lv.startsWith("--template")
+                        || lv.startsWith("--ext-cmd")) {
+                        return "git " + v;
+                    }
+                    if (verb.equals("clone") && (v.equals("-c") || v.equals("-u")
+                        || (v.startsWith("-c") && v.indexOf('=') > 0))) {
+                        return "git clone " + v;
+                    }
+                    if (lv.contains("proxycommand") || lv.contains("sshcommand")) {
+                        return "git " + v;
+                    }
+                }
+                if ("config".equals(verb)) {
+                    List<String> positional = new ArrayList<>();
+                    boolean afterVerb = false;
+                    for (Word a : args) {
+                        if (!afterVerb) {
+                            if (a.value.equals("config")) afterVerb = true;
+                            continue;
+                        }
+                        if (!a.value.startsWith("-")) positional.add(a.value);
+                    }
+                    if (positional.size() >= 2) {
+                        String key = positional.get(0);
+                        String value = positional.get(1);
+                        boolean bangAlias = key.toLowerCase(Locale.US).startsWith("alias.")
+                            && value.startsWith("!");
+                        boolean badKey = GIT_DANGEROUS_CONFIG_KEY.matcher(key).matches()
+                            && !key.toLowerCase(Locale.US).startsWith("alias.");
+                        if (bangAlias || badKey || value.startsWith("!")) return "git config " + key;
+                    }
+                }
+                break;
+            }
+            case "ssh": case "scp": case "sftp": case "rsync": {
+                for (Word a : args) {
+                    String lv = a.value.toLowerCase(Locale.US);
+                    if (lv.contains("proxycommand") || lv.contains("localcommand")) {
+                        return name + " " + a.value;
+                    }
+                }
+                break;
+            }
+            case "zip": {
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.matches("-[A-Za-z]*TT(=.*)?") || v.startsWith("--unzip-command")) {
+                        return "zip -TT";
+                    }
+                }
+                break;
+            }
+            case "sqlite3": {
+                boolean seenDb = false;
+                for (Word a : args) {
+                    String v = a.value.trim();
+                    if (v.startsWith("-")) continue;
+                    if (!seenDb) {
+                        seenDb = true;
+                        continue;
+                    }
+                    String lead = v.split("\\s+", 2)[0].toLowerCase(Locale.US);
+                    if (v.startsWith(".") && !SQLITE_CALM_DOT_COMMANDS.contains(lead)) {
+                        return "sqlite3 " + lead;
+                    }
+                    if (v.toLowerCase(Locale.US).contains("load_extension")) return "sqlite3 " + v;
+                }
+                for (Word w : allWords) {
+                    if (w.redirect && w.value.replaceFirst("^\\d+", "").startsWith("<")) {
+                        return "sqlite3 reads commands";
+                    }
+                }
+                break;
+            }
+            case "make": case "gmake": {
+                for (int i = 0; i < args.size(); i++) {
+                    String v = args.get(i).value;
+                    if (v.indexOf('=') > 0 || v.indexOf('$') >= 0 || v.indexOf('`') >= 0
+                        || v.equals("-f") || v.startsWith("--file") || v.startsWith("--makefile")
+                        || v.equals("-E") || v.startsWith("--eval") || v.startsWith("-f")
+                        && v.length() > 2 && !v.startsWith("-fi")) {
+                        return "make " + v;
+                    }
+                }
+                break;
+            }
+            case "gcc": case "g++": case "cc": case "c++": case "clang": case "clang++": {
+                for (Word a : args) {
+                    String v = a.value.toLowerCase(Locale.US);
+                    if (v.startsWith("-wrapper") || v.startsWith("-specs")
+                        || v.startsWith("-fplugin") || v.startsWith("-wl,-plugin")) {
+                        return name + " " + a.value;
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return null;
+    }
+
+    private static boolean shellInlineCode(@NonNull String name, @NonNull List<Word> args) {
+        boolean scanAll = name.equals("su") || name.equals("tsu") || name.equals("login");
+        for (Word a : args) {
+            String v = a.value;
+            if (v.equals("--command") || v.startsWith("--command=")) return true;
+            if (v.equals("--")) return false;
+            if (v.startsWith("-") && !v.startsWith("--") && v.length() > 1) {
+                if (v.indexOf('c') > 0) return true;
+                continue;
+            }
+            if (v.startsWith("--")) continue;
+            if (!scanAll) return false; // a script file: the rest are its arguments
+        }
+        return false;
+    }
+
+    private static boolean interpreterInlineCode(@NonNull String name, @NonNull List<Word> args) {
+        boolean python = name.startsWith("python") || name.startsWith("pypy");
+        boolean perl = name.startsWith("perl");
+        boolean ruby = name.startsWith("ruby");
+        boolean php = name.startsWith("php");
+        boolean node = name.equals("node") || name.equals("nodejs") || name.equals("bun")
+            || name.equals("deno");
+        for (Word a : args) {
+            String v = a.value;
+            if (v.equals("--") || v.equals("-")) return false;
+            if (!v.startsWith("-")) {
+                if (name.equals("deno") && v.equals("eval")) return true;
+                if (SCRIPT_FILE.matcher(v).matches()) return false;
+                continue;
+            }
+            String lv = v.toLowerCase(Locale.US);
+            if (python) {
+                if (v.equals("-m")) return false;
+                if (v.matches("-[A-Za-z]*c")) return true;
+            } else if (perl) {
+                if (v.matches("-[A-Za-z]*[eE]")) return true;
+            } else if (ruby) {
+                if (v.matches("-[A-Za-z]*e")) return true;
+            } else if (php) {
+                if (v.equals("-r") || v.equals("-R") || v.equals("-B") || v.equals("-E")
+                    || lv.startsWith("--run") || lv.startsWith("--process")) {
+                    return true;
+                }
+            } else if (node) {
+                if (v.matches("-[A-Za-z]*[ep]") || lv.startsWith("--eval")
+                    || lv.startsWith("--print")) {
+                    return true;
+                }
+            } else if (v.matches("-[A-Za-z]*[ceEp]") || lv.startsWith("--eval")
+                || lv.startsWith("--print") || lv.startsWith("--command")
+                || lv.startsWith("--exec")) {
+                return true; // lua, luajit, rscript, julia, guile, tclsh ...
+            }
+        }
+        return false;
+    }
+
+    /** {@code 0} nothing, {@code 1} writes files, {@code 2} writes files fetched from outside. */
+    private static int writeKind(@NonNull String name, @NonNull List<Word> args) {
+        switch (name) {
+            case "cp": case "mv": case "ln": case "install": case "tee": case "patch":
+                return 1;
+            case "dd":
+                for (Word a : args) if (a.value.startsWith("of=")) return 1;
+                return 0;
+            case "rsync": case "scp":
+                return 2;
+            case "curl": case "wget": case "aria2c":
+                return downloadWritesFile(name, args) ? 2 : 0;
+            case "git": {
+                for (Word a : args) {
+                    if (a.value.startsWith("-")) continue;
+                    return a.value.equals("clone") ? 2 : 0;
+                }
+                return 0;
+            }
+            case "unzip": {
+                for (Word a : args) {
+                    if (a.value.matches("-[A-Za-z]*[lvtpZ][A-Za-z]*")) return 0;
+                }
+                return 2;
+            }
+            case "tar": case "bsdtar": {
+                boolean first = true;
+                for (Word a : args) {
+                    String v = a.value;
+                    if (v.equals("--extract") || v.equals("--get")) return 2;
+                    boolean cluster = v.startsWith("-") && !v.startsWith("--")
+                        || (first && !v.startsWith("-"));
+                    if (cluster && v.matches("-?[A-Za-z]*x[A-Za-z]*")) return 2;
+                    first = false;
+                }
+                return 0;
+            }
+            case "gunzip": case "bunzip2": case "unxz": case "unzstd": case "7z": case "7za":
+            case "unrar": case "unar":
+                return 2;
+            case "sed": case "gsed":
+                return sedInPlace(args) ? 1 : 0;
+            case "perl":
+                for (Word a : args) if (a.value.matches("-[A-Za-z]*i[A-Za-z0-9.]*")) return 1;
+                return 0;
+            default:
+                return 0;
+        }
+    }
+
+    /** Whether a command would start something (program, script, build, setup script). */
+    private static boolean runsSomething(
+        @NonNull String name, @NonNull List<Word> args, @Nullable Word first,
+        boolean dynamicCommand, @NonNull StrictState st) {
+        if (dynamicCommand || first == null) return true;
+        if (first.value.indexOf('/') >= 0) return true; // ./x, ~/x, $PREFIX/bin/x
+        if (isShellLike(name) || isInterpreter(name) || BUILD_TOOLS.contains(name)) return true;
+        if (name.equals("chmod")) {
+            for (Word a : args) {
+                String v = a.value;
+                if (v.startsWith("-")) continue;
+                if (v.matches("[ugoa]*[+=][rwXst]*x[rwXst]*(,.*)?") || v.matches("[0-7]{3,4}")
+                    && (v.charAt(v.length() - 1) % 2 == 1 || v.charAt(v.length() - 2) % 2 == 1
+                    || v.charAt(v.length() - 3) % 2 == 1)) {
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        }
+        if (name.equals("dpkg")) {
+            for (Word a : args) {
+                if (a.value.equals("-i") || a.value.equals("--install")
+                    || a.value.equals("--unpack")) return true;
+            }
+            return false;
+        }
+        if (PACKAGE_RUNNERS.contains(name)) return st.fetched && !name.equals("pkg")
+            && !name.equals("apt") && !name.equals("apt-get") && !name.equals("aptitude");
+        if (name.equals("find")) {
+            for (Word a : args) {
+                String v = a.value;
+                if (v.equals("-exec") || v.equals("-execdir") || v.equals("-ok")
+                    || v.equals("-okdir")) return true;
+            }
+            return false;
+        }
+        if (name.equals("awk") || name.equals("gawk") || name.equals("mawk") || name.equals("nawk")
+            || name.equals("sed") || name.equals("gsed")) {
+            for (Word a : args) {
+                if (a.value.equals("-f") || a.value.startsWith("--file")) return true;
+            }
+            return false;
+        }
+        if (name.equals("git")) {
+            for (Word a : args) {
+                String v = a.value;
+                if (v.equals("hook") || v.equals("-c") || v.startsWith("--exec")) return true;
+            }
+            return false;
+        }
+        if (name.equals("proot-distro")) {
+            return !(args.isEmpty() || args.get(0).value.equals("list"));
+        }
+        return !isQuietProgram(name);
+    }
+
+    /** The destination a copy-like command writes to when it is a protected place, else null. */
+    @Nullable
+    private static String protectedDestination(@NonNull String name, @NonNull List<Word> args) {
+        List<String> positional = new ArrayList<>();
+        String targetDir = null;
+        boolean afterDashDash = false;
+        switch (name) {
+            case "cp": case "mv": case "ln": case "install": case "rsync": {
+                for (int i = 0; i < args.size(); i++) {
+                    String v = args.get(i).value;
+                    if (!afterDashDash && v.equals("--")) {
+                        afterDashDash = true;
+                        continue;
+                    }
+                    if (!afterDashDash && (v.equals("-t") || v.equals("--target-directory"))
+                        && i + 1 < args.size()) {
+                        targetDir = args.get(++i).value;
+                        continue;
+                    }
+                    if (!afterDashDash && v.startsWith("--target-directory=")) {
+                        targetDir = v.substring("--target-directory=".length());
+                        continue;
+                    }
+                    if (!afterDashDash && v.startsWith("-") && v.length() > 1) continue;
+                    positional.add(v);
+                }
+                String dest = targetDir != null ? targetDir
+                    : positional.size() >= 2 ? positional.get(positional.size() - 1) : null;
+                if (dest != null && !(name.equals("rsync") && dest.indexOf(':') > 0)
+                    && isProtectedPlace(dest)) {
+                    return dest;
+                }
+                return null;
+            }
+            case "dd":
+                for (Word a : args) {
+                    if (a.value.startsWith("of=") && isProtectedPlace(a.value.substring(3))
+                        && !harmlessRedirectTarget(a.value.substring(3))) {
+                        return a.value.substring(3);
+                    }
+                }
+                return null;
+            case "tee":
+                for (Word a : args) {
+                    if (!a.value.startsWith("-") && !harmlessRedirectTarget(a.value)
+                        && isProtectedPlace(a.value)) {
+                        return a.value;
+                    }
+                }
+                return null;
+            case "sed": case "gsed": {
+                if (!sedInPlace(args)) return null;
+                boolean explicitScript = false;
+                for (Word a : args) {
+                    if (a.value.equals("-e") || a.value.equals("-f")
+                        || a.value.startsWith("--expression") || a.value.startsWith("--file")) {
+                        explicitScript = true;
+                    }
+                }
+                boolean skippedScript = explicitScript;
+                for (Word a : args) {
+                    if (a.value.startsWith("-")) continue;
+                    if (!skippedScript) {
+                        skippedScript = true;
+                        continue;
+                    }
+                    if (isProtectedPlace(a.value)) return a.value;
+                }
+                return null;
+            }
+            case "git": {
+                // git clone URL DEST
+                boolean clone = false;
+                for (Word a : args) {
+                    if (a.value.startsWith("-")) continue;
+                    if (!clone) {
+                        if (!a.value.equals("clone")) return null;
+                        clone = true;
+                        continue;
+                    }
+                    positional.add(a.value);
+                }
+                if (clone && positional.size() >= 2
+                    && isProtectedPlace(positional.get(positional.size() - 1))) {
+                    return positional.get(positional.size() - 1);
+                }
+                return null;
+            }
+            default:
+                return null;
+        }
+    }
+
+    /** Tracks the folder a {@code cd}/{@code pushd} moves into, as far as it can be known. */
+    private static void trackCd(@NonNull List<Word> args, @NonNull StrictState st) {
+        String target = null;
+        for (Word a : args) {
+            String v = a.value;
+            if (v.equals("--")) continue;
+            if (v.startsWith("-") && v.length() > 1) continue;
+            target = v;
+            break;
+        }
+        if (target == null) {
+            st.cwdProtected = false; // plain cd: the home folder
+            return;
+        }
+        if (target.equals("-")) return; // back to an earlier folder: unknown, keep the state
+        if (isProtectedPlace(target)) {
+            st.cwdProtected = true;
+            return;
+        }
+        String t = target.toLowerCase(Locale.US);
+        if (t.startsWith("/") || t.startsWith("~") || t.startsWith("$home")
+            || t.startsWith("${home}")) {
+            st.cwdProtected = false; // a known, ordinary place
+        }
+        // A relative folder keeps whatever the current one was.
+    }
+
+    /**
+     * Places an ordinary beginner command should not write to without a question: dotfiles and
+     * dot-folders (shell startup files, {@code ~/.termux}, {@code ~/.ssh}), {@code $PREFIX} and
+     * the system folders, a path that climbs out of the home folder, and any path whose real
+     * location depends on a variable, a wildcard or another user. Shared storage
+     * ({@code ~/storage}, {@code /sdcard}) is deliberately not listed here: copying a file to
+     * Downloads is everyday work.
+     */
+    static boolean isProtectedPlace(@NonNull String target) {
+        String t = target.trim().toLowerCase(Locale.US);
+        if (t.isEmpty()) return false;
+        t = t.replace("${home}", "~").replace("$home", "~")
+            .replace("${prefix}", PREFIX_PATH).replace("$prefix", PREFIX_PATH);
+        if (t.indexOf('$') >= 0 || t.indexOf('`') >= 0 || t.indexOf('*') >= 0
+            || t.indexOf('?') >= 0 || t.indexOf('[') >= 0 || t.indexOf('(') >= 0) {
+            return true;
+        }
+        String rel;
+        if (t.equals("~") || t.equals(TERMUX_HOME)) {
+            return false;
+        } else if (t.startsWith("~/")) {
+            rel = t.substring(2);
+        } else if (t.startsWith("~")) {
+            return true; // ~user, ~+, ~-
+        } else if (t.startsWith(TERMUX_HOME + "/")) {
+            rel = t.substring(TERMUX_HOME.length() + 1);
+        } else if (t.startsWith("/")) {
+            String a = t.replaceAll("/+$", "");
+            if (a.isEmpty()) return true;
+            if (a.equals("/dev/null") || a.startsWith("/sdcard") || a.startsWith("/storage")
+                || a.startsWith("/mnt/sdcard")) {
+                return false;
+            }
+            String[] roots = {"/data", "/system", "/vendor", "/etc", "/usr", "/bin", "/sbin", "/lib",
+                "/proc", "/sys", "/dev", "/root", "/var", "/opt", "/boot", "/product", "/apex",
+                "/odm", "/oem", "/cache", "/persist", "/mnt"};
+            for (String root : roots) {
+                if (a.equals(root) || a.startsWith(root + "/")) return true;
+            }
+            return false;
+        } else {
+            rel = t;
+        }
+        int ups = 0;
+        for (String part : rel.split("/+")) {
+            if (part.isEmpty() || part.equals(".")) continue;
+            if (part.equals("..")) {
+                if (++ups >= 3) return true;
+                continue;
+            }
+            if (part.startsWith(".")) return true;
+        }
+        return false;
     }
 
     /**

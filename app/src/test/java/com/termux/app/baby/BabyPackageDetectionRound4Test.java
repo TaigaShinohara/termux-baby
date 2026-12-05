@@ -45,11 +45,12 @@ public class BabyPackageDetectionRound4Test {
             "pkg list-installed", "pkg search python", "pkg show git", "pkg list-all",
             "apt list --installed", "apt list --upgradable", "apt search foo", "apt show x",
             "apt-cache policy x", "dpkg -l", "dpkg -L git", "dpkg -s git", "proot-distro list",
-            "proot-distro login ubuntu", "npm run dev", "npm run build", "npm ls -g", "npm list",
-            "npm view react", "npm search x", "npm start", "npm test", "npx serve", "npx cowsay hi",
-            "yarn start", "yarn dev", "yarn test", "pnpm run dev", "pip list", "pip3 show requests",
-            "pip freeze", "pip search x", "python3 -m pip list", "python3 -m http.server",
-            "python3 script.py", "node server.js", "ls -la", "echo mypkgname", "cat apt.txt",
+            "proot-distro login ubuntu", "npm ls -g", "npm list",
+            "npm view react", "npm search x", "npm test",
+            "yarn test", "pip list", "pip3 show requests",
+            "pip freeze", "pip search x", "python3 -m pip list",
+            "python3 --version", "node --version", "node -e 'console.log(1)'",
+            "python3 -c 'print(1)'", "git status", "ls -la", "echo mypkgname", "cat apt.txt",
             "ls ~/pkg", "echo npm", "mkdir -p -- 'pip'", "git pull", "curl -fsS https://x.example"
         };
         for (String c : neither) check(c, false, false);
@@ -64,6 +65,51 @@ public class BabyPackageDetectionRound4Test {
             "python3 -m pip install x", "python -m pip install --upgrade pip"
         };
         for (String c : longOnly) check(c, false, true);
+    }
+
+    /**
+     * Round 5 (final verification LOW-3): dev servers, project scripts, clone and build are
+     * long-running (they get the long timeout instead of 20 s) but they are NOT package commands:
+     * no stop warning, no Repair. This intentionally changes the round-4 expectation that
+     * {@code npm run dev}, {@code npm start}, {@code yarn start}, {@code pnpm run dev},
+     * {@code node server.js}, {@code python3 script.py} and {@code python3 -m http.server} are
+     * not long-running.
+     */
+    @Test
+    public void devServersProjectScriptsCloneAndBuild_areLongRunningButNotPackageCommands() {
+        String[] longOnly = {
+            "npm run dev", "npm run build", "npm run start", "npm run-script dev", "npm start",
+            "npm restart", "npm exec foo", "npx serve", "npx cowsay hi", "yarn start", "yarn dev",
+            "yarn run dev", "yarn build", "pnpm run dev", "pnpm dev", "pnpm start", "bun run dev",
+            "node server.js", "node app.js --port 3000", "node --max-old-space-size=512 app.js",
+            "nodejs index.js", "python app.py", "python3 script.py", "python3 manage.py runserver",
+            "python3 -u app.py", "python3 -m http.server", "python3 -m http.server 8000",
+            "python3 -m flask run", "python3 -m uvicorn app:app", "python3.11 app.py",
+            "git clone https://github.com/a/b", "git clone --depth 1 https://github.com/a/b",
+            "git -C x clone https://github.com/a/b", "make", "make -j4", "make install",
+            "cmake .", "ninja", "cargo build --release", "cd proj && npm run dev",
+            "cd proj && python3 app.py", "FOO=1 node server.js", "nohup node server.js &",
+            "npm run dev > log.txt 2>&1 &", "timeout 600 python3 app.py"
+        };
+        for (String c : longOnly) check(c, false, true);
+    }
+
+    @Test
+    public void wrapperNumbers_doNotHideThePackageCommand() {
+        check("timeout 600 pkg install -y git", true, true);
+        check("nice -n 5 pkg upgrade -y", true, true);
+        check("timeout 5 ls", false, false);
+    }
+
+    @Test
+    public void quickProbesAreStillNotLongRunning() {
+        String[] quick = {
+            "python3 -c 'print(1)'", "python3 --version", "node -e 'console.log(1)'", "node -v",
+            "node -p 1", "git status", "git log", "git pull", "git push", "git add .",
+            "npm test", "npm ls", "yarn test", "pip list", "python3 -m pip list", "ls", "cat a.py",
+            "echo python app.py", "ls ~/make", "grep make Makefile"
+        };
+        for (String c : quick) check(c, false, false);
     }
 
     @Test

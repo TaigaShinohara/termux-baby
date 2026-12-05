@@ -111,6 +111,24 @@ public final class BabyInterruptedRunStore {
         java.util.Arrays.asList(
             "install", "i", "add", "ci", "update", "upgrade", "up", "uninstall", "remove", "rm",
             "un", "rebuild", "dedupe", "download", "wheel", "link"));
+    /**
+     * Round 5 (final verification LOW-3): verbs that run a project script or a dev server through
+     * a JavaScript tool ({@code npm run dev}, {@code npm start}, {@code yarn dev}, {@code pnpm run}).
+     * Long-running, but never package commands.
+     */
+    private static final java.util.Set<String> SCRIPT_RUN_VERBS = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "run", "run-script", "start", "restart", "dev", "serve", "build", "preview", "watch",
+            "exec", "dlx", "x"));
+    private static final java.util.Set<String> SCRIPT_RUNNERS = new java.util.HashSet<>(
+        java.util.Arrays.asList("npm", "pnpm", "yarn", "bun"));
+    /** Build tools that routinely take minutes. */
+    private static final java.util.Set<String> BUILD_PROGRAMS = new java.util.HashSet<>(
+        java.util.Arrays.asList("make", "gmake", "cmake", "ninja", "cargo"));
+    /** {@code python -m <module>} servers and notebooks that keep running. */
+    private static final java.util.Set<String> LONG_PYTHON_MODULES = new java.util.HashSet<>(
+        java.util.Arrays.asList("http.server", "flask", "uvicorn", "gunicorn", "streamlit",
+            "jupyter", "notebook", "jupyterlab", "mkdocs", "django", "aiohttp.web", "pytest"));
     private static final java.util.Set<String> SHELL_PROGRAMS = new java.util.HashSet<>(
         java.util.Arrays.asList("sh", "bash", "zsh", "dash", "ash", "ksh"));
 
@@ -164,7 +182,10 @@ public final class BabyInterruptedRunStore {
      * True when the command is likely to run for minutes and deserves the long timeout: every
      * package command, language package installs ({@code npm install}, {@code pip install},
      * {@code yarn}), and anything that runs a script ({@code bash x.sh}, {@code ./install.sh},
-     * {@code curl ... | bash}) because such scripts usually install things. Being long-running
+     * {@code curl ... | bash}) because such scripts usually install things. Round 5 adds what a
+     * user starts on purpose and lets run: {@code npm run *}, {@code npm start}, {@code yarn dev},
+     * {@code pnpm run}, {@code node file.js}, {@code python file.py}, {@code git clone} and
+     * {@code make} (see {@link #isProjectRun}). Being long-running
      * does NOT make a command a package command: no stop warning, no Repair, unless the run's own
      * output shows dpkg was interrupted.
      */
@@ -180,16 +201,71 @@ public final class BabyInterruptedRunStore {
                 if (verb == null ? program.equals("yarn") : LANGUAGE_INSTALL_VERBS.contains(verb)) {
                     return true;
                 }
+                if (isProjectRun(program, words)) return true; // npm run dev, yarn start ...
             } else if (program.startsWith("python") && words.length > 3
                 && "-m".equals(words[1]) && ("pip".equals(words[2]) || "pip3".equals(words[2]))) {
                 String verb = firstVerb(java.util.Arrays.copyOfRange(words, 2, words.length));
                 if (verb != null && LANGUAGE_INSTALL_VERBS.contains(verb)) return true;
+            } else if (isProjectRun(program, words)) {
+                return true; // npm run dev, node server.js, python app.py, git clone, make ...
             } else if (SHELL_PROGRAMS.contains(program)) {
                 return true; // bash x.sh, sh install.sh, ... | bash
             } else if (words[0].startsWith("./") || words[0].startsWith("~/")
                 || program.endsWith(".sh")) {
                 return true; // ./install.sh
             }
+        }
+        return false;
+    }
+
+    /**
+     * Round 5 (final verification LOW-3): commands a user starts on purpose that keep running or
+     * take minutes, and so must not get the 20 second default: project scripts and dev servers
+     * ({@code npm run *}, {@code npm start}, {@code yarn dev}, {@code pnpm run}, {@code npx x}),
+     * {@code node file.js}, {@code python file.py} (and the usual {@code python -m} servers),
+     * {@code git clone} and build tools such as {@code make}. They are long-running only: no stop
+     * warning, no Repair (see {@link #isPackageCommand}); the runner sheet's button stays "Stop".
+     */
+    private static boolean isProjectRun(@NonNull String program, @NonNull String[] words) {
+        if (SCRIPT_RUNNERS.contains(program)) {
+            String verb = firstVerb(words);
+            return verb != null && SCRIPT_RUN_VERBS.contains(verb);
+        }
+        if (program.equals("npx")) return true;
+        if (BUILD_PROGRAMS.contains(program)) return true;
+        if (program.equals("git")) {
+            for (int i = 1; i < words.length; i++) {
+                String w = words[i];
+                if (w.isEmpty()) continue;
+                if (w.equals("-c") || w.equals("-C")) {
+                    i++;
+                    continue;
+                }
+                if (w.startsWith("-")) continue;
+                return w.equals("clone");
+            }
+            return false;
+        }
+        boolean python = program.startsWith("python") || program.startsWith("pypy");
+        boolean node = program.equals("node") || program.equals("nodejs");
+        if (!python && !node) return false;
+        for (int i = 1; i < words.length; i++) {
+            String w = words[i];
+            if (w.isEmpty()) continue;
+            if (python && w.equals("-m")) {
+                return i + 1 < words.length && LONG_PYTHON_MODULES.contains(words[i + 1]);
+            }
+            if (w.equals("-c") || w.equals("-e") || w.equals("-p") || w.equals("--eval")
+                || w.equals("--print")) {
+                return false; // inline code: judged by the danger gate, usually quick
+            }
+            if (w.equals("-r") || w.equals("--require") || w.equals("--import") || w.equals("-w")
+                || w.equals("-x")) {
+                i++; // option with a value
+                continue;
+            }
+            if (w.startsWith("-")) continue;
+            return true; // the script file
         }
         return false;
     }
@@ -214,7 +290,10 @@ public final class BabyInterruptedRunStore {
                 } else if (COMMAND_PREFIXES.contains(word)) {
                     i++;
                     // Options of the wrapper ("sudo -E", "nice -n 5", "env -i").
-                    while (i < words.length && words[i].startsWith("-")) i++;
+                    while (i < words.length
+                        && (words[i].startsWith("-") || words[i].matches("[0-9.]+[smhd]?"))) {
+                        i++; // also the number of `timeout 600 cmd` / `nice -n 5 cmd`
+                    }
                 } else {
                     break;
                 }
