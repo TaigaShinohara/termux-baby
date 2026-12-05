@@ -138,6 +138,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public void onCreate() {
         Logger.logVerbose(LOG_TAG, "onCreate");
 
+        // A deferred $PREFIX/tmp wipe of an earlier instance must not run over this one's work.
+        sServiceGeneration.incrementAndGet();
+        Thread pendingCleaner = sDeferredTmpCleaner;
+        if (pendingCleaner != null) pendingCleaner.interrupt();
+
         // Get Termux app SharedProperties without loading from disk since TermuxApplication handles
         // load and TermuxActivity handles reloads
         mProperties = TermuxAppSharedProperties.getProperties();
@@ -338,25 +343,48 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
 
     /**
+     * Counts service instances. A deferred $PREFIX/tmp wipe belongs to the
+     * instance that scheduled it: once a newer one exists (the user reopened
+     * the app), the wipe is cancelled, because anything in tmp may now
+     * belong to the new session or run.
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger sServiceGeneration =
+        new java.util.concurrent.atomic.AtomicInteger();
+    private static volatile Thread sDeferredTmpCleaner;
+
+    /**
      * Clears $PREFIX/tmp right away when no Baby run is active, otherwise
-     * after the runs have wound down (bounded wait on a daemon thread, so
-     * onDestroy never blocks). A run being stopped keeps its temp files until
-     * its process tree is gone; if the process dies first the files are
-     * simply left for the next start.
+     * after the runs that were active at destroy time have wound down
+     * (bounded wait on a daemon thread, so onDestroy never blocks). A run
+     * being stopped keeps its temp files until its process tree is gone.
+     *
+     * <p>The deferred wipe never touches work of a newer session: it is
+     * cancelled when a new service instance starts or a run that was not
+     * active at destroy time begins, and it only removes files last modified
+     * before the destroy time. If the process dies first the files are
+     * simply left for the next start.</p>
      */
     private void clearTmpDirAfterBabyRuns() {
         final BabyRunSessionRegistry registry = babyRunSessions.getRegistry();
-        if (!registry.hasRunning()) {
+        final List<com.termux.app.baby.BabyRunSession> oldRuns = registry.getRunningSessions();
+        if (oldRuns.isEmpty()) {
             TermuxShellUtils.clearTermuxTMPDIR(true);
             return;
         }
+        final long destroyedAt = System.currentTimeMillis();
+        final int generation = sServiceGeneration.get();
         Thread cleaner = new Thread(() -> {
             long deadline = System.currentTimeMillis() + 20_000L;
             try {
-                while (registry.hasRunning() && System.currentTimeMillis() < deadline) {
+                while (System.currentTimeMillis() < deadline && anyRunning(oldRuns)) {
+                    if (sServiceGeneration.get() != generation) return;
                     Thread.sleep(200);
                 }
-                TermuxShellUtils.clearTermuxTMPDIR(true);
+                if (sServiceGeneration.get() != generation) return;
+                for (com.termux.app.baby.BabyRunSession run : registry.getRunningSessions()) {
+                    if (!oldRuns.contains(run)) return; // a newer run owns tmp now
+                }
+                clearTmpDirModifiedBefore(destroyedAt);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Throwable t) {
@@ -364,7 +392,27 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             }
         }, "baby-tmp-cleanup");
         cleaner.setDaemon(true);
+        sDeferredTmpCleaner = cleaner;
         cleaner.start();
+    }
+
+    private static boolean anyRunning(@NonNull List<com.termux.app.baby.BabyRunSession> runs) {
+        for (com.termux.app.baby.BabyRunSession run : runs) {
+            if (run.isRunning()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Deletes what is under $PREFIX/tmp and was last modified before
+     * {@code cutoffMillis}; newer files stay (they may belong to a newer run).
+     * Honors the "do not clear TMPDIR" setting.
+     */
+    private static void clearTmpDirModifiedBefore(long cutoffMillis) {
+        TermuxAppSharedProperties properties = TermuxAppSharedProperties.getProperties();
+        if (properties.getDeleteTMPDIRFilesOlderThanXDaysOnExit() < 0) return;
+        com.termux.app.baby.BabyTmpCleaner.clearModifiedBefore(
+            new java.io.File(TermuxConstants.TERMUX_TMP_PREFIX_DIR_PATH), cutoffMillis);
     }
 
     /** Partial wake lock + Wi-Fi lock for the duration of Baby runs. Never throws. */

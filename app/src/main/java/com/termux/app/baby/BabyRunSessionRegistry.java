@@ -234,6 +234,18 @@ public final class BabyRunSessionRegistry {
         }
     }
 
+    /** Every run that is still active (queued, running or stopping), dismissed or not. */
+    @NonNull
+    public List<BabyRunSession> getRunningSessions() {
+        synchronized (sessions) {
+            List<BabyRunSession> running = new ArrayList<>();
+            for (BabyRunSession session : sessions) {
+                if (session.isRunning()) running.add(session);
+            }
+            return running;
+        }
+    }
+
     public boolean hasRunning() {
         synchronized (sessions) {
             for (BabyRunSession session : sessions) {

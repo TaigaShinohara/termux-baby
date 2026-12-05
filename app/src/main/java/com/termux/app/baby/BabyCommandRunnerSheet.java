@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
+import androidx.annotation.StringRes;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
@@ -144,7 +145,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         @Override
         public void onOutputChanged(@NonNull BabyRunSession changed) {
             if (changed != session || !isShowing()) return;
-            if (rawExpanded) rawOutputTextView.setText(changed.getOutputText());
+            if (rawExpanded) scheduleRawRefresh();
             if (changed.isRunning()
                 && changed.outputFormat == BabyAction.OutputFormat.INSTALL
                 && changed.getLastLine() != null) {
@@ -253,7 +254,15 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
                 return;
             }
             if (current != null && current.isRunning()) {
+                if (current.isStopping()) return;
                 current.cancel();
+                if (current.isRunning()) {
+                    // Stay open: the headline reads "Stopping safely…" until the run
+                    // has really ended, then shows the stopped result.
+                    primaryButton.setEnabled(false);
+                    renderRunningState();
+                    return;
+                }
             }
             dismiss();
         });
@@ -261,9 +270,15 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         setOnDismissListener(dialog -> detachSession());
     }
 
-    private static boolean isPackageRun(@NonNull BabyRunSession run) {
+    /**
+     * Whether stopping this run can leave the package database half-done.
+     * Decided by what the run really executes, not only by the output
+     * format: a custom {@code pkg upgrade -y} is a package run too.
+     */
+    static boolean isPackageRun(@NonNull BabyRunSession run) {
         return run.outputFormat == BabyAction.OutputFormat.INSTALL
-            || run.outputFormat == BabyAction.OutputFormat.UPDATE;
+            || run.outputFormat == BabyAction.OutputFormat.UPDATE
+            || BabyInterruptedRunStore.isPackageCommand(run.command);
     }
 
     /** Asks before stopping a package install/update that is really running. */
@@ -430,11 +445,45 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         }
     }
 
+    /** The live raw view shows at most this many trailing characters. */
+    private static final int RAW_LIVE_TAIL_CHARS = 16 * 1024;
+    /** At most one live raw refresh per this many milliseconds. */
+    private static final long RAW_REFRESH_INTERVAL_MS = 300L;
+
+    private int renderedRawRevision = -1;
+    private boolean rawRefreshScheduled;
+    private final Runnable rawRefresh = () -> {
+        rawRefreshScheduled = false;
+        refreshRawOutput();
+    };
+
+    /**
+     * Re-draws the expanded raw view without re-rendering the whole output
+     * on every flush: refreshes are throttled, skipped when nothing changed,
+     * and only the tail is set while the run is live (the full text is
+     * shown once it has finished).
+     */
+    private void scheduleRawRefresh() {
+        if (rawRefreshScheduled) return;
+        rawRefreshScheduled = true;
+        rawOutputTextView.postDelayed(rawRefresh, RAW_REFRESH_INTERVAL_MS);
+    }
+
+    private void refreshRawOutput() {
+        BabyRunSession current = session;
+        if (current == null || !rawExpanded || !isShowing() || !current.isRunning()) return;
+        int revision = current.getOutputRevision();
+        if (revision == renderedRawRevision) return;
+        renderedRawRevision = revision;
+        rawOutputTextView.setText(current.getOutputTail(RAW_LIVE_TAIL_CHARS));
+    }
+
     /** Collapses/expands the raw output block and swaps the toggle label. */
     private void setRawExpanded(boolean expanded) {
         rawExpanded = expanded;
         if (expanded && session != null && session.isRunning()) {
-            rawOutputTextView.setText(session.getOutputText());
+            renderedRawRevision = session.getOutputRevision();
+            rawOutputTextView.setText(session.getOutputTail(RAW_LIVE_TAIL_CHARS));
         }
         rawScrollView.setVisibility(expanded ? View.VISIBLE : View.GONE);
         rawToggleView.setText(expanded
@@ -471,7 +520,10 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         titleView.setText(newSession.title);
         commandTextView.setText(
             BabyActionCatalog.localizePlaceholders(getContext(), newSession.displayCommand));
-        rawOutputTextView.setText(newSession.getOutputText());
+        rawOutputTextView.setText(newSession.isRunning()
+            ? newSession.getOutputTail(RAW_LIVE_TAIL_CHARS) : newSession.getOutputText());
+        renderedRawRevision = newSession.getOutputRevision();
+        primaryButton.setEnabled(true);
         setRawExpanded(false);
         resetSummaryChrome();
 
@@ -576,6 +628,9 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
     }
 
     private void renderResult(@NonNull BabyCommandExecutor.ExecutionResult result) {
+        primaryButton.setEnabled(true);
+        rawOutputTextView.removeCallbacks(rawRefresh);
+        rawRefreshScheduled = false;
         try {
             renderResultUnsafe(result);
         } catch (RuntimeException e) {
@@ -682,6 +737,18 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         }
     }
 
+    @StringRes
+    private static int packageCutShortMessage(@NonNull BabyErrorTranslator.ErrorCategory category) {
+        switch (category) {
+            case TIMEOUT:
+                return R.string.baby_p2_error_timeout_package;
+            case KILLED_BY_SYSTEM:
+                return R.string.baby_p2_error_killed_package;
+            default:
+                return R.string.baby_p2_error_cancelled_package;
+        }
+    }
+
     private void showErrorState(
         @NonNull BabyErrorTranslator.TranslatedError error,
         @NonNull String rawOutput
@@ -705,7 +772,17 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         statusHeadlineView.setText(R.string.baby_runner_error_title);
         statusHeadlineView.setTextColor(tintColor);
 
-        String friendlyMessage = BabyErrorTranslator.getFriendlyMessage(getContext(), error);
+        BabyRunSession failed = session;
+        // A package command that was cut short (timeout, stop, Android killing it) can
+        // leave the package system half-done: never tell the user to "just try again"
+        // without the Repair button next to it. Decided from the command that ran.
+        boolean packageRun = failed != null && isPackageRun(failed);
+        boolean cutShort = packageRun && (error.category == BabyErrorTranslator.ErrorCategory.TIMEOUT
+            || error.category == BabyErrorTranslator.ErrorCategory.CANCELLED
+            || error.category == BabyErrorTranslator.ErrorCategory.KILLED_BY_SYSTEM);
+        String friendlyMessage = cutShort
+            ? getContext().getString(packageCutShortMessage(error.category))
+            : BabyErrorTranslator.getFriendlyMessage(getContext(), error);
         summaryTextView.setVisibility(View.VISIBLE);
         summaryTextView.setText(friendlyMessage);
         resetSummaryChrome();
@@ -720,11 +797,10 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         }
 
         repairDismissButton.setVisibility(View.GONE);
-        BabyRunSession failed = session;
         // The persisted marker says a package command was cut short earlier:
         // offer the repair even when this particular error does not name it.
-        boolean pendingRepair = failed != null && isPackageRun(failed)
-            && BabyInterruptedRunStore.getPendingRepair(getContext()) != null;
+        boolean pendingRepair = cutShort || (packageRun
+            && BabyInterruptedRunStore.getPendingRepair(getContext()) != null);
         if (error.hasInstallAction() && error.suggestedPackage != null) {
             final String pkg = error.suggestedPackage;
             recoveryButton.setVisibility(View.VISIBLE);
@@ -802,6 +878,9 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
     }
 
     private void detachSession() {
+        rawOutputTextView.removeCallbacks(rawRefresh);
+        rawRefreshScheduled = false;
+        renderedRawRevision = -1;
         if (session != null) {
             session.removeListener(sessionListener);
             session = null;
