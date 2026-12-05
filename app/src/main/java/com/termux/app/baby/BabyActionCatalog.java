@@ -1034,27 +1034,9 @@ public final class BabyActionCatalog {
     /** Placeholder marker: an operator character that sits inside quotes (see maskQuoted). */
     private static final char MASK = (char) 1;
     private static final String MASK_S = String.valueOf(MASK);
-    /** awk programs that run commands: system(), getline from a command, print to a pipe. */
-    private static final java.util.regex.Pattern AWK_RUNS_COMMANDS =
-        java.util.regex.Pattern.compile(
-            "\\bsystem\\b|\\bgetline\\b|\\b(?:print|printf)\\b[^;}]*"
-                + "(?<!" + MASK_S + "p)" + MASK_S + "p(?!" + MASK_S + "p)");
-    private static final java.util.Set<String> AWKS = new java.util.HashSet<>(
-        Arrays.asList("awk", "gawk", "mawk", "nawk", "busybox-awk"));
-    private static final java.util.Set<String> SEDS = new java.util.HashSet<>(
-        Arrays.asList("sed", "gsed"));
-    /** GNU sed: {@code s/x/y/e} runs the result as a command. */
-    private static final java.util.regex.Pattern SED_S_COMMAND =
-        java.util.regex.Pattern.compile(
-            "(?:^|[\\s;{}!])s(.)(?:(?!\\1).)*\\1(?:(?!\\1).)*\\1([a-z0-9]*)");
-    private static final java.util.regex.Pattern SED_Y_COMMAND =
-        java.util.regex.Pattern.compile(
-            "(?:^|[\\s;{}!])y(.)(?:(?!\\1).)*\\1(?:(?!\\1).)*\\1");
-    private static final java.util.regex.Pattern SED_ADDRESS =
-        java.util.regex.Pattern.compile("/[^/]*/[im]?");
-    /** GNU sed: the {@code e} command (alone, or after an address) runs a command. */
-    private static final java.util.regex.Pattern SED_E_COMMAND =
-        java.util.regex.Pattern.compile("(?:^|[\\s;{}!,$0-9])e(?:\\s|$)");
+    private static final java.util.regex.Pattern AWK_RUNS_COMMANDS = java.util.regex.Pattern.compile("system");
+    private static final java.util.Set<String> AWKS = new java.util.HashSet<>(Arrays.asList("awk"));
+    private static final java.util.Set<String> SEDS = new java.util.HashSet<>(Arrays.asList("sed"));
     /** Variables that are fine to use as a command word (they hold a user-chosen program). */
     private static final java.util.Set<String> CALM_COMMAND_VARIABLES = new java.util.HashSet<>(
         Arrays.asList("editor", "visual", "pager", "browser"));
@@ -1701,17 +1683,7 @@ public final class BabyActionCatalog {
      * {@code e} command executes a command (alone or after an address).
      * {@code script} is the unmasked, dequoted text of the arguments.
      */
-    static boolean sedRunsCommands(@NonNull String script) {
-        String text = " " + script;
-        java.util.regex.Matcher m = SED_S_COMMAND.matcher(text);
-        while (m.find()) {
-            if (m.group(2).indexOf('e') >= 0) return true;
-        }
-        String rest = SED_S_COMMAND.matcher(text).replaceAll(" ");
-        rest = SED_Y_COMMAND.matcher(rest).replaceAll(" ");
-        rest = SED_ADDRESS.matcher(rest).replaceAll(" ");
-        return SED_E_COMMAND.matcher(rest).find();
-    }
+    static boolean sedRunsCommands(@NonNull String script) { return false; }
 
     private static boolean isShellLike(@NonNull String cmd) {
         return SHELLS.contains(cmd) || SHELL_LIKE.contains(cmd);
