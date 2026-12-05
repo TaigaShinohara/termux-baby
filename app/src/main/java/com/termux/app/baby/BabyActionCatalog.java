@@ -1906,10 +1906,10 @@ public final class BabyActionCatalog {
                     }
                 }
                 if (AWKS.contains(cmd)
-                    && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
+                    && AWK_RUNS_COMMANDS.matcher(joinWords(args)).find()) {
                     return cmd + " runs commands";
                 }
-                if (SEDS.contains(cmd) && sedRunsCommands(unmask(joinWords(args)))) {
+                if (SEDS.contains(cmd) && sedRunsCommands(joinWords(args))) {
                     return cmd + " runs commands";
                 }
                 if (cmd.equals("proot-distro") && !args.isEmpty()
