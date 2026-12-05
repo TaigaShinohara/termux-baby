@@ -1897,14 +1897,6 @@ public final class BabyActionCatalog {
                 if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(joinWords(args)).find()) {
                     return cmd + " code";
                 }
-                if (cmd.equals("trap")) {
-                    // trap runs its first argument as shell code when the signal arrives.
-                    for (String arg : args) {
-                        if (arg.equals("--") || (arg.startsWith("-") && arg.length() > 1)) continue;
-                        if (arg.indexOf('$') >= 0 || arg.indexOf('`') >= 0) return "trap";
-                        break;
-                    }
-                }
                 if (AWKS.contains(cmd)
                     && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
                     return cmd + " runs commands";
