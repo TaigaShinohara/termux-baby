@@ -1568,6 +1568,12 @@ public final class BabyActionCatalog {
 
     @Nullable
     private static String assessDangerNormalized(
+        @NonNull String command, @NonNull java.util.List<String> patterns, int depth) {
+        return assessDangerNormalized(command, patterns);
+    }
+
+    @Nullable
+    private static String assessDangerNormalized(
         @NonNull String command,
         @NonNull java.util.List<String> patterns
     ) {
@@ -1622,7 +1628,7 @@ public final class BabyActionCatalog {
                 }
             }
         }
-        return structuralDanger(command, deq);
+        return structuralDanger(command, deq, patterns, 0);
     }
 
     /** True for a redirection operator word such as {@code 2>}, {@code >>file}, {@code <}. */
@@ -1722,12 +1728,19 @@ public final class BabyActionCatalog {
     /** Commands the wrapper scan looks for among the words after a wrapper. */
     private static boolean isInterestingCommand(@NonNull String cmd) {
         return isShellLike(cmd) || isInterpreter(cmd) || cmd.equals("termux-reset")
+            || cmd.equals("trap") || AWKS.contains(cmd) || SEDS.contains(cmd)
             || cmd.equals("alias") || cmd.equals("proot-distro") || cmd.equals("git");
     }
 
     /** Dangers that do not depend on the user's pattern list. */
     @Nullable
-    private static String structuralDanger(@NonNull String original, @NonNull String deq) {
+    private static String structuralDanger(
+        @NonNull String original,
+        @NonNull String deq,
+        @NonNull java.util.List<String> patterns,
+        int depth
+    ) {
+        VarInfo vars = collectVariables(deq);
         String lowerRaw = java.text.Normalizer.normalize(original, java.text.Normalizer.Form.NFKC)
             .toLowerCase(Locale.US);
         // ANSI-C / locale quoting and $IFS can spell any word.
@@ -1799,6 +1812,21 @@ public final class BabyActionCatalog {
                     if (i != idx && isInterestingCommand(baseName(w.get(i)))) candidates.add(i);
                 }
             }
+            // Text that a shell will run again (sh -c "a; b", eval, trap, find -exec sh -c ...):
+            // the quoted operators are real operators there, so judge the unmasked text as a
+            // command line of its own. A plain command (git, grep, python3 -c ...) keeps its
+            // quoted text as text.
+            boolean carrier = false;
+            for (int ci : candidates) {
+                if (runsText(baseName(w.get(ci)))) carrier = true;
+            }
+            if (carrier) {
+                String text = joinWords(w);
+                if (text.indexOf(MASK) >= 0) {
+                    String inner = assessDangerNormalized(unmask(text), patterns, depth + 1);
+                    if (inner != null) return inner;
+                }
+            }
             boolean sawDownloader = false;
             for (int ci : candidates) {
                 String commandWord = w.get(ci);
@@ -1809,6 +1837,16 @@ public final class BabyActionCatalog {
                 boolean dynamicWord = cmd.indexOf('$') >= 0 || cmd.indexOf('`') >= 0
                     || (commandWord.indexOf('$') >= 0 && commandWord.indexOf('/') < 0);
                 if (dynamicWord && simpleExpansionName(commandWord) == null) {
+                    return "command from variable";
+                }
+                // A whole-word $x as the command: fine for a literal value assigned in this
+                // line (x=ls; $x); anything built by substitution, read from input, looped
+                // over or never assigned here (an environment variable) is asked about.
+                String commandVar = ci == idx ? simpleExpansionName(commandWord) : null;
+                // "$subst" is the placeholder for a substitution, judged elsewhere.
+                if (commandVar != null && !commandVar.equals("subst") && (vars.dynamic.contains(commandVar)
+                    || (!vars.literal.contains(commandVar)
+                    && !CALM_COMMAND_VARIABLES.contains(commandVar)))) {
                     return "command from variable";
                 }
                 if (cmd.equals("alias")) return "alias";
@@ -1843,7 +1881,15 @@ public final class BabyActionCatalog {
                         && (arg.indexOf('c') > 0 || arg.indexOf('e') > 0)) {
                         dashC = true;
                     }
-                    if (arg.equals("--command")) dashC = true;
+                    if (arg.equals("--command") || arg.equals("--eval") || arg.equals("--print")
+                        || arg.equals("--exec")) {
+                        dashC = true;
+                    }
+                    // php -r CODE; node/ruby/perl -p CODE
+                    if (interpreter && (arg.equals("-r") || arg.equals("-p")
+                        || arg.equals("-pe") || arg.equals("-ne"))) {
+                        dashC = true;
+                    }
                     code.append(arg).append(' ');
                 }
                 if (cmd.equals("eval") && (dynamic || args.isEmpty())) return "eval";
@@ -1854,8 +1900,23 @@ public final class BabyActionCatalog {
                     return cmd + " <<";
                 }
                 // The code may hold ";" (which split it into segments), so judge the whole line.
-                if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(deq).find()) {
+                if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(joinWords(args)).find()) {
                     return cmd + " code";
+                }
+                if (cmd.equals("trap")) {
+                    // trap runs its first argument as shell code when the signal arrives.
+                    for (String arg : args) {
+                        if (arg.equals("--") || (arg.startsWith("-") && arg.length() > 1)) continue;
+                        if (arg.indexOf('$') >= 0 || arg.indexOf('`') >= 0) return "trap";
+                        break;
+                    }
+                }
+                if (AWKS.contains(cmd)
+                    && AWK_RUNS_COMMANDS.matcher(joinWords(args)).find()) {
+                    return cmd + " runs commands";
+                }
+                if (SEDS.contains(cmd) && sedRunsCommands(unmask(joinWords(args)))) {
+                    return cmd + " runs commands";
                 }
                 if (cmd.equals("proot-distro") && !args.isEmpty()
                     && PROOT_DESTRUCTIVE.contains(args.get(0))) {
@@ -1871,8 +1932,11 @@ public final class BabyActionCatalog {
                     }
                 }
                 if (DOWNLOADERS.contains(cmd)) sawDownloader = true;
-                // Download first, run it later in the same command line.
-                else if (downloaded && !piped && (shellLike || interpreter) && !cmd.equals("eval")) {
+                // Download first, run it later in the same command line: through a shell or
+                // interpreter (sh f, python f), or by running the file itself (./f, ~/f).
+                else if (downloaded && !piped && !cmd.equals("eval")
+                    && (shellLike || interpreter
+                    || (ci == idx && commandWord.indexOf('/') >= 0))) {
                     return "download, then " + cmd;
                 }
             }
