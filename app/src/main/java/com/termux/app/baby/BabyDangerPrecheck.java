@@ -784,8 +784,7 @@ final class BabyDangerPrecheck {
         "tail", "less", "more", "sort", "uniq", "wc", "cut", "tr", "nl", "column", "cat", "tee",
         "jq", "sed");
     private static final Set<String> OPTION_SENSITIVE = set("tar", "sort", "man", "ssh", "scp",
-        "sftp", "rsync", "bsdtar", "find", "sed", "gsed", "awk", "gawk", "mawk", "nawk", "rg",
-        "less", "more", "jq");
+        "sftp", "rsync", "bsdtar", "find", "sed", "gsed", "awk", "gawk", "mawk", "nawk", "rg");
     private static final Set<String> SUBSCRIPT_BUILTINS = set("let", "declare", "typeset", "local",
         "read", "printf", "readonly", "export", "unset", "test", "mapfile", "readarray");
 
@@ -802,6 +801,7 @@ final class BabyDangerPrecheck {
                 if (args.get(k).unq) return UNCHECKABLE;
             }
         }
+        if (!stage && lname.equals("less") && unquotedInjectsOption(lname, args)) return OPTION_CODE;
         if (OPTION_SENSITIVE.contains(lname)) {
             for (W a : args) {
                 if (a.unq) return UNCHECKABLE; // an unquoted expansion can inject options
@@ -925,6 +925,25 @@ final class BabyDangerPrecheck {
         }
     }
 
+    /**
+     * True when an unquoted expansion in the arguments of a tool that has a code-taking option
+     * could be word-split into that option. Only rg, sort and sed are read this way (GNU option
+     * permutation lets an option come after the files); less reads {@code +!cmd} only in its
+     * leading words, before the first file name. Filters without such an option (grep, head, tail,
+     * wc, cut, cat, jq ...) are not affected.
+     */
+    private static boolean unquotedInjectsOption(@NonNull String lname, @NonNull List<W> args) {
+        boolean anywhere = lname.equals("rg") || lname.equals("sort") || lname.equals("sed")
+            || lname.equals("gsed");
+        boolean leading = lname.equals("less");
+        if (!anywhere && !leading) return false;
+        for (W a : args) {
+            if (a.unq) return true;
+            if (leading && !a.v.startsWith("-") && !a.v.startsWith("+")) return false;
+        }
+        return false;
+    }
+
     /** True when the only arguments are version or help flags. */
     private static boolean infoOnly(@NonNull List<W> args) {
         if (args.size() != 1) return false;
@@ -957,9 +976,7 @@ final class BabyDangerPrecheck {
         if (!STAGE_FILTERS.contains(lname)) return PIPE_STAGE;
         // An unquoted expansion is split into words by the shell, so it can carry an option that
         // runs a program (rg --pre, less +!, sort --compress-prog) past the checks below.
-        for (W a : args) {
-            if (a.unq) return OPTION_CODE;
-        }
+        if (unquotedInjectsOption(lname, args)) return OPTION_CODE;
         switch (lname) {
             case "rg":
                 for (W a : args) {

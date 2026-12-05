@@ -1125,12 +1125,21 @@ public class BabyDangerGateRound7Test {
     /** Review finding 2: an unquoted expansion can inject a code-taking option into a filter. */
     @Test
     public void unquotedExpansionsInFilterArgumentsAsk() {
-        mustAsk("echo a | rg $x file", "echo a | less $x", "echo a | sort $x", "echo a | grep $x f",
-            "echo a | head $x", "echo a | jq $x", "echo a | tee $x", "echo a | sed $x",
-            "echo a | cut ${x}", "echo a | rg $(echo --pre=sh) f", "echo a | less `echo x`",
-            "rg $x file", "less $x", "more $x", "jq $x f");
+        // Filters with a code-taking option: an expansion can be split into that option.
+        mustAsk("echo a | rg $x file", "echo a | less $x", "echo a | sort $x", "echo a | tee $x",
+            "echo a | sed $x", "echo a | rg $(echo --pre=sh) f", "echo a | less `echo x`",
+            "rg $x file", "less $x", "echo a | rg file $x", "echo a | sort file $x");
         mustBeCalm("echo a | rg \"$x\" file", "echo a | grep \"$x\"", "cat f | grep \"$PREFIX\"",
-            "echo a | grep hello", "less \"$f\"");
+            "echo a | grep hello", "less \"$f\"", "less file $x");
+    }
+
+    /** Review nits: filters without a code option may take expansions (ps aux | grep $USER). */
+    @Test
+    public void unquotedExpansionsInPlainFiltersStayCalm() {
+        mustBeCalm("ps aux | grep $USER", "cat f | grep $PATTERN", "ls | grep $x", "echo a | head $n",
+            "echo a | tail -n $n", "echo a | wc $x", "echo a | cut -d: -f$n", "echo a | jq $x",
+            "echo a | cat $f", "echo a | tr $a $b", "jq . $file", "more $f",
+            "grep $x file", "echo a | egrep $x");
     }
 
     @Test

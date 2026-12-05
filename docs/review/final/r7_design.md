@@ -93,6 +93,27 @@ list. The rest of the R5 list is covered by the existing specific rules, which s
 
 See the PR description; every change is also marked `Round 7 (strict policy)` in the test source.
 
+## Review fixes
+
+Found by two review passes of the PR and fixed on the branch:
+
+- `chmod 700` is calm only inside a literal `~/.ssh` or `~/.gnupg` (or the same under the Termux home). The
+  folder is no longer matched by prefix or substring, so `~/.ssh/../../usr/bin/x` asks.
+- Unquoted expansions in filter arguments: only `rg`, `sort`, `sed` (anywhere) and `less` (before the first
+  file name) can have a code-taking option injected by word splitting, so only those ask. `ps aux | grep $USER`,
+  `head $n`, `jq $x` stay calm.
+- A file the user points at with `./`, `../` or a relative folder (`./script`, `bin/time`) is not the wrapper
+  or keyword of the same name. The dotted-version catch-all applies only to bare names whose stem is letters
+  only (`foo3.1`, `guile3.0`), not `./mytool-1.2`.
+- The 20k-character timing test must miss the 50 ms budget in three separate measurements to fail.
+- `${...}`: a `}` inside quotes no longer ends the expansion for the pre-check (`matchBrace` skips quoted spans,
+  backticks and `$( )`); a body with a quote, escape, substitution or newline asks, in the pre-check and in the
+  specific-rule lexer. Regression test: every R5 and R6 bypass wrapped between two `${x:-"a}b"}`-style words.
+- `source`/`.` with exactly one plain path is calm (owner decision), see above.
+
+Not changed: `./watch` and `./parallel` still ask, because the older word-based rules match the file name.
+`less $file` still asks (a leading `$file` could be split into `+!cmd`).
+
 ## Owner decision: `source` and `.`
 
 `source FILE` and `. FILE` are calm only with exactly one plain path argument, checked with the rule 4
