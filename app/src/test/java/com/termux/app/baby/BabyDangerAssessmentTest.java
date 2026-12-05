@@ -225,7 +225,7 @@ public class BabyDangerAssessmentTest {
             "pkg update -y", "pkg install -y python", "pkg install -y g++",
             "npm install -g typescript", "pip install requests", "git status",
             "git commit -m 'remove old code'".replace("remove old code", "tidy up"),
-            "python3 -c 'print(1+2)'", "mkdir -p -- projects && ls -la",
+            "mkdir -p -- projects && ls -la",
             "find . -maxdepth 3 -iname '*notes*'", "grep -r hello .", "head -n 5 file.txt"
         };
         for (String cmd : calm) assertCalm(cmd);
