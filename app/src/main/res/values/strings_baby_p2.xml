@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Placeholder words shown inside example commands. -->
+    <string name="baby_placeholder_name">name</string>
+    <string name="baby_placeholder_expr">expression</string>
+
+    <!-- Quick Note: draft protection -->
+    <string name="baby_note_discard_title">Discard this note?</string>
+    <string name="baby_note_discard_message">What you wrote has not been saved yet.</string>
+    <string name="baby_note_discard_confirm">Discard</string>
+    <string name="baby_note_keep_editing">Keep writing</string>
+    <string name="baby_note_draft_restored">Your unsaved note was restored.</string>
+    <string name="baby_note_open_error">This note could not be opened.</string>
+    <string name="baby_note_saving">Saving…</string>
+
+    <!-- Tool installer -->
+    <string name="baby_installer_installing">Installing…</string>
+
+    <!-- Input boxes -->
+    <string name="baby_input_too_long">That is too long. The limit is %1$d characters.</string>
+</resources>

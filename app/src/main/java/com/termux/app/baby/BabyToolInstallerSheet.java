@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 
@@ -34,11 +35,26 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
         void onLaunchAgent(@NonNull BabyActionCatalog.AgentSpec agent);
     }
 
+    /**
+     * Tells the sheet which installs are already running (by session source
+     * id: {@code install:<package>} or {@code agent:<id>}), so a row shows
+     * "Installing…" instead of offering a second, queued install.
+     */
+    public interface InstallingChecker {
+        boolean isInstalling(@NonNull String sourceId);
+    }
+
+    @Nullable
+    private InstallingChecker installingChecker;
+    /** One guard for every row: a double tap installs once. */
+    private final BabySheetSupport.ClickGuard actionGuard = new BabySheetSupport.ClickGuard();
+
     private final BabyCommandExecutor executor;
     private final OnToolActionListener listener;
     /** The install confirmation currently showing, tied to this sheet's life. */
     @androidx.annotation.Nullable
     private AlertDialog confirmDialog;
+    private final BabySheetSupport.ClickGuard confirmGuard = new BabySheetSupport.ClickGuard();
     private final LinearLayout toolsContainer;
     private final LinearLayout agentsContainer;
 
@@ -63,6 +79,35 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
         populateAgents();
     }
 
+    public void setInstallingChecker(@Nullable InstallingChecker checker) {
+        this.installingChecker = checker;
+        populateTools();
+        populateAgents();
+    }
+
+    private boolean isInstalling(@NonNull String sourceId) {
+        try {
+            return installingChecker != null && installingChecker.isInstalling(sourceId);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** A broken check must not take the whole sheet down: treat it as "not installed". */
+    private boolean isInstalled(@NonNull String binaryName) {
+        try {
+            return executor.isBinaryInstalled(binaryName);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        BabySheetSupport.expand(this);
+    }
+
     public void populateTools() {
         toolsContainer.removeAllViews();
         LayoutInflater inflater = LayoutInflater.from(getContext());
@@ -85,7 +130,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
             desc.setText(toolDesc);
             commandView.setText(tool.buildInstallCommand());
 
-            boolean installed = executor.isBinaryInstalled(tool.binaryName);
+            boolean installed = isInstalled(tool.binaryName);
             if (installed) {
                 installedBadge.setVisibility(View.VISIBLE);
                 if (tool.tryCommand != null) {
@@ -95,6 +140,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
                         getContext().getString(R.string.baby_installer_try) + " " + toolName
                     );
                     actionButton.setOnClickListener(v -> {
+                        if (!actionGuard.tryAcquire()) return;
                         dismiss();
                         listener.onTryTool(tool);
                     });
@@ -108,12 +154,17 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
                 actionButton.setContentDescription(
                     getContext().getString(R.string.baby_installer_install) + " " + toolName
                 );
-                actionButton.setOnClickListener(v ->
-                    confirmInstall(toolName, () -> {
-                        dismiss();
-                        listener.onInstallTool(tool);
-                    })
-                );
+                if (isInstalling("install:" + tool.packageName)) {
+                    markInstalling(actionButton);
+                } else {
+                    actionButton.setOnClickListener(v -> {
+                        if (!actionGuard.tryAcquire()) return;
+                        confirmInstall(toolName, () -> {
+                            dismiss();
+                            listener.onInstallTool(tool);
+                        });
+                    });
+                }
             }
 
             toolsContainer.addView(item);
@@ -150,7 +201,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
             // command is reviewable on the run screen before it starts).
             commandView.setText(R.string.baby_installer_agent_command_note);
 
-            boolean installed = executor.isBinaryInstalled(agent.binaryName);
+            boolean installed = isInstalled(agent.binaryName);
             actionButton.setVisibility(View.VISIBLE);
             if (installed) {
                 installedBadge.setVisibility(View.VISIBLE);
@@ -159,6 +210,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
                     getContext().getString(R.string.baby_installer_launch) + " " + agentName
                 );
                 actionButton.setOnClickListener(v -> {
+                    if (!actionGuard.tryAcquire()) return;
                     dismiss();
                     listener.onLaunchAgent(agent);
                 });
@@ -168,22 +220,33 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
                 actionButton.setContentDescription(
                     getContext().getString(R.string.baby_installer_install) + " " + agentName
                 );
-                actionButton.setOnClickListener(v ->
-                    confirmInstall(
-                        agentName,
-                        BabyActionCatalog.AGENT_AGY.equals(agent.id)
-                            ? R.string.baby_agy_install_confirm_message
-                            : R.string.baby_install_confirm_message,
-                        () -> {
-                            dismiss();
-                            listener.onInstallAgent(agent);
-                        }
-                    )
-                );
+                if (isInstalling("agent:" + agent.id)) {
+                    markInstalling(actionButton);
+                } else {
+                    actionButton.setOnClickListener(v -> {
+                        if (!actionGuard.tryAcquire()) return;
+                        confirmInstall(
+                            agentName,
+                            BabyActionCatalog.AGENT_AGY.equals(agent.id)
+                                ? R.string.baby_agy_install_confirm_message
+                                : R.string.baby_install_confirm_message,
+                            () -> {
+                                dismiss();
+                                listener.onInstallAgent(agent);
+                            }
+                        );
+                    });
+                }
             }
 
             agentsContainer.addView(item);
         }
+    }
+
+    private void markInstalling(@NonNull MaterialButton button) {
+        button.setText(R.string.baby_installer_installing);
+        button.setContentDescription(getContext().getString(R.string.baby_installer_installing));
+        button.setEnabled(false);
     }
 
     /**
@@ -213,6 +276,7 @@ public final class BabyToolInstallerSheet extends BottomSheetDialog {
             .setMessage(messageResId)
             .setNegativeButton(R.string.baby_install_confirm_cancel, null)
             .setPositiveButton(R.string.baby_installer_install, (dialog, which) -> {
+                if (!confirmGuard.tryAcquire()) return;
                 if (isShowing()) onConfirmed.run();
             })
             .create();
