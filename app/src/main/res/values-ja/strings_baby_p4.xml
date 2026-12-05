@@ -10,6 +10,13 @@
     <string name="baby_p4_repair_confirm_yes">置き換える</string>
     <string name="baby_p4_repair_confirm_no">戻る</string>
     <string name="baby_p4_bootstrap_no_space">保存容量が足りません。空きを作ってから、もう一度試してください。</string>
+    <string name="baby_p4_repair_no_space">安全に入れ直すには保存容量が足りません。約 %1$d MB の空きが必要です。今の環境は変わっていません。空きを作ってから、もう一度試してください。</string>
+    <string name="baby_p4_repair_blocked_tasks">システムフォルダのプログラムがバックグラウンドで動いています。先に止めてから入れ直してください。何も変更していません。</string>
+    <string name="baby_p4_repair_blocked_runs">コマンドを実行中です。終わるのを待つか止めてから、入れ直してください。何も変更していません。</string>
+    <string name="baby_p4_repair_sessions_warning">開いているターミナルは古いプログラムのまま動き続けます。入れ直したあとで、閉じて開き直してください。</string>
+    <string name="baby_p4_repair_entry_message">準備が完了していないため、コマンドを実行できません。</string>
+    <string name="baby_p4_repair_not_now">今はしない</string>
+    <string name="baby_p4_repair_entry_action">修復…</string>
 
     <!-- Onboarding replay opened from Settings while in Terminal mode -->
     <string name="baby_p4_onboarding_done">完了</string>

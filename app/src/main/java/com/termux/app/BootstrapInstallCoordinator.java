@@ -40,6 +40,23 @@ final class BootstrapInstallCoordinator<T> {
         }
     }
 
+    /**
+     * Registers a waiter only if an install is running right now. One atomic
+     * step, so a caller can never see "running" and then (after the install
+     * finished in between) block on a run that no longer exists.
+     *
+     * @return true when the waiter was registered; false when nothing runs
+     *         (the caller must re-inspect the prefix and may then
+     *         {@link #join(Object)} to start).
+     */
+    boolean joinIfRunning(T waiter) {
+        synchronized (mLock) {
+            if (!mRunning) return false;
+            mWaiters.add(waiter);
+            return true;
+        }
+    }
+
     boolean isRunning() {
         synchronized (mLock) {
             return mRunning;
@@ -50,6 +67,13 @@ final class BootstrapInstallCoordinator<T> {
     T latest() {
         synchronized (mLock) {
             return mWaiters.isEmpty() ? null : mWaiters.get(mWaiters.size() - 1);
+        }
+    }
+
+    /** A snapshot of the current waiters, oldest first. */
+    List<T> waiters() {
+        synchronized (mLock) {
+            return new ArrayList<>(mWaiters);
         }
     }
 
