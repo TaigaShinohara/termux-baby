@@ -11,5 +11,5 @@
     <string name="baby_p3_bar_stopping">停止中…</string>
     <string name="baby_p3_card_waiting">順番待ち…</string>
     <string name="baby_p3_card_stopping">停止中…</string>
-    <string name="baby_p3_session_close_tree_note">ここから起動したプログラム（バックグラウンドのものを含む）も止まります。</string>
+    <string name="baby_p3_session_close_tree_note">ここから起動したプログラム（バックグラウンドのものを含む）も止まります。自分で常駐する設計のプログラム（サーバーや tmux など）は動き続けることがあります。</string>
 </resources>
