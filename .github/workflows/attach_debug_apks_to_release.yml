@@ -156,7 +156,7 @@ jobs:
           mkdir -p "$dist"
           cp -- "${apks[@]}" "termux-baby_${TERMUX_APK_VERSION_TAG}_sha256sums" "$dist/"
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.package_variant }}
           path: dist/${{ matrix.package_variant }}/*
