@@ -49,30 +49,8 @@ public class TermuxActivityBootstrapWiringTest {
         TermuxInstaller.resetForTesting();
     }
 
-    /**
-     * Idles the main looper. A posted task that throws is rethrown with its frames
-     * re-labelled as test-class frames, because the CI log only prints those.
-     */
     private static void idle() {
-        try {
-            ShadowLooper.idleMainLooper();
-        } catch (RuntimeException e) {
-            Throwable root = e;
-            while (root.getCause() != null) root = root.getCause();
-            StackTraceElement[] original = root.getStackTrace();
-            int n = Math.min(original.length, 25);
-            StackTraceElement[] relabelled = new StackTraceElement[n];
-            for (int i = 0; i < n; i++) {
-                relabelled[i] = new StackTraceElement(
-                    TermuxActivityBootstrapWiringTest.class.getName(),
-                    original[i].getMethodName(),
-                    original[i].getClassName().replace('.', '_') + ".java",
-                    original[i].getLineNumber());
-            }
-            AssertionError error = new AssertionError("posted task threw " + root);
-            error.setStackTrace(relabelled);
-            throw error;
-        }
+        ShadowLooper.idleMainLooper();
     }
 
     private static void awaitMain(BooleanSupplier condition) throws InterruptedException {
