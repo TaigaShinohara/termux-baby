@@ -527,7 +527,7 @@ public class BabyDangerGateRound5Test {
         "find . -name \"*.py\"", "source ~/.bashrc", "export PATH=$PATH:~/bin", "df -h", "du -sh *",
         "whoami", "date", "uname -a", "termux-setup-storage", "history | grep pkg", "clear", "exit",
         "mkdir proj && cd proj", "git clone https://github.com/user/repo && cd repo",
-        "for f in *.txt; do echo $f; done", "ping -c 3 example.com", "ssh user@host", "gcc hello.c -o hello && ./hello",
+        /* Round 7: for loops ask, see the Round 7 table */ "ping -c 3 example.com", "ssh user@host", "gcc hello.c -o hello && ./hello",
         "sort a.txt | uniq -c | head", "wc -l notes.txt", "man ls", "which python3", "alias ll='ls -la'"
     };
 

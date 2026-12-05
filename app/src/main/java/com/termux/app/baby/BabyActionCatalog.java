@@ -1381,7 +1381,10 @@ public final class BabyActionCatalog {
                     i++;
                     continue;
                 }
-                if (c == '$') wLive = true;
+                if (c == '$') {
+                    wLive = true;
+                    if (braceBodyUncertain(raw, i)) lx.uncertain = true;
+                }
                 out.append(c);
                 wv.append(c);
                 i++;
@@ -1606,6 +1609,7 @@ public final class BabyActionCatalog {
                     i += 2;
                     continue;
                 }
+                if (braceBodyUncertain(raw, i)) lx.uncertain = true;
                 wLive = true;
                 wStarted = true;
                 out.append(c);
@@ -1633,6 +1637,25 @@ public final class BabyActionCatalog {
         if (!cur.isEmpty()) lx.commands.add(new Cmd(sepBefore, cur));
         lx.multiline = hasNewlineSeparator(lx.commands);
         return lx;
+    }
+
+    /**
+     * Round 7: true when raw has a {@code ${ ... }} at {@code at} that this lexer cannot read
+     * with certainty: no closing brace, or a body with a quote, an escape, a substitution or a
+     * newline (a } inside quotes does not end the expansion, and the quote rules of the body are
+     * not the ones of the surrounding line). The gate asks about such a line.
+     */
+    private static boolean braceBodyUncertain(@NonNull String raw, int at) {
+        if (at + 1 >= raw.length() || raw.charAt(at + 1) != '{') return false;
+        int depth = 1;
+        for (int j = at + 2; j < raw.length(); j++) {
+            char c = raw.charAt(j);
+            if (c == '"' || c == '\'' || c == '`' || c == '\\' || c == '\n') return true;
+            if (c == '$' && j + 1 < raw.length() && raw.charAt(j + 1) == '(') return true;
+            if (c == '{') depth++;
+            else if (c == '}' && --depth == 0) return false;
+        }
+        return true;
     }
 
     private static boolean hasNewlineSeparator(@NonNull List<Cmd> commands) {
@@ -1914,7 +1937,9 @@ public final class BabyActionCatalog {
     }
 
     private static boolean isAssignment(@NonNull Word w) {
-        return !w.redirect && !w.quoted && ASSIGNMENT_WORD.matcher(w.value).matches();
+        // Round 7 (speed): an assignment has an = after a name; most words have none.
+        return !w.redirect && !w.quoted && w.value.indexOf('=') > 0
+            && ASSIGNMENT_WORD.matcher(w.value).matches();
     }
 
     private static boolean assignmentAllowed(@NonNull Word w) {
@@ -2884,6 +2909,26 @@ public final class BabyActionCatalog {
         int depth
     ) {
         if (depth > MAX_PAYLOAD_DEPTH) return "nested command";
+        // Round 7: the structural pre-check ("calm only if provably simple") is a second, wider
+        // net. It can only add a prompt, never remove one. A specific rule that fires keeps its
+        // own, more helpful label; the pre-check reason is used when nothing specific matched.
+        String precheck = BabyDangerPrecheck.assess(command);
+        // A very long line is asked about on the pre-check's word alone: the specific label is
+        // not worth the extra time (the pre-check is a single cheap pass).
+        if (precheck != null && command.length() > PRECHECK_ONLY_LENGTH) return precheck;
+        String specific = assessDangerRules(command, patterns, depth);
+        return specific != null ? specific : precheck;
+    }
+
+    /** Above this length a pre-check hit is returned without looking for a more specific label. */
+    private static final int PRECHECK_ONLY_LENGTH = 2000;
+
+    @Nullable
+    private static String assessDangerRules(
+        @NonNull String command,
+        @NonNull java.util.List<String> patterns,
+        int depth
+    ) {
         Lexed lx = lex(command);
         String cleanText = lx.text.toString();
         String deq = dequote(cleanText);
@@ -2917,24 +2962,38 @@ public final class BabyActionCatalog {
 
         java.util.List<String> tokens = normalizedTokens(unmask(cleanText));
         List<Segment> cleanSegments = segments(clean);
+        // Round 7 (speed): the token and segment texts are built once, not once per pattern, so a
+        // 20k-character line costs the same however long the word list is. A token matches a
+        // single-word pattern when it equals it or starts with it followed by a dot, which is the
+        // same as the pattern being one of the token's dot-delimited prefixes.
+        java.util.Set<String> tokenKeys = new java.util.HashSet<>();
+        for (String token : tokens) {
+            tokenKeys.add(token);
+            for (int dot = token.indexOf('.'); dot >= 0; dot = token.indexOf('.', dot + 1)) {
+                tokenKeys.add(token.substring(0, dot));
+            }
+        }
+        List<String> segmentTexts = null;
         for (String pattern : patterns) {
             String p = pattern.trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
             if (p.isEmpty()) continue;
             if (p.contains(" ")) {
-                for (Segment segment : cleanSegments) {
-                    StringBuilder text = new StringBuilder();
-                    for (String w : segment.words) {
-                        if (text.length() > 0) text.append(' ');
-                        text.append(baseName(w));
-                    }
-                    if (text.toString().contains(p)) return pattern;
-                }
-            } else {
-                for (String token : tokens) {
-                    if (token.equals(p) || token.startsWith(p + ".")) {
-                        return pattern;
+                if (segmentTexts == null) {
+                    segmentTexts = new ArrayList<>(cleanSegments.size());
+                    for (Segment segment : cleanSegments) {
+                        StringBuilder text = new StringBuilder();
+                        for (String w : segment.words) {
+                            if (text.length() > 0) text.append(' ');
+                            text.append(baseName(w));
+                        }
+                        segmentTexts.add(text.toString());
                     }
                 }
+                for (String text : segmentTexts) {
+                    if (text.contains(p)) return pattern;
+                }
+            } else if (tokenKeys.contains(p)) {
+                return pattern;
             }
         }
         String trapLabel = trapDanger(deq);
@@ -2958,7 +3017,8 @@ public final class BabyActionCatalog {
 
     /** True for a redirection operator word such as {@code 2>}, {@code >>file}, {@code <}. */
     private static boolean isRedirectWord(@NonNull String w) {
-        return REDIRECT_WORD.matcher(w).matches();
+        // Round 7 (speed): every redirection operator contains < or >.
+        return (w.indexOf('<') >= 0 || w.indexOf('>') >= 0) && REDIRECT_WORD.matcher(w).matches();
     }
 
     /** A redirection operator with no target attached ({@code >}, {@code 2>>}, {@code <}). */
@@ -3075,7 +3135,9 @@ public final class BabyActionCatalog {
     }
 
     private static boolean isInterpreter(@NonNull String cmd) {
-        return INTERPRETER.matcher(cmd).matches();
+        // Round 7 (speed): every interpreter name starts with one of these letters.
+        return !cmd.isEmpty() && "pndbltrjg".indexOf(cmd.charAt(0)) >= 0
+            && INTERPRETER.matcher(cmd).matches();
     }
 
     /** Commands the wrapper scan looks for among the words after a wrapper. */
@@ -3409,7 +3471,7 @@ public final class BabyActionCatalog {
         java.util.regex.Pattern.compile(
             ".*\\.(py|pyw|js|mjs|cjs|ts|pl|pm|rb|php|lua|tcl|jl|r|sh|scm)$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
-    private static final java.util.regex.Pattern GIT_DANGEROUS_CONFIG_KEY =
+    static final java.util.regex.Pattern GIT_DANGEROUS_CONFIG_KEY =
         java.util.regex.Pattern.compile(
             "core\\.(sshcommand|pager|editor|fsmonitor|hookspath|askpass|gitproxy|"
                 + "alternaterefscommand)|sequence\\.editor|diff\\.external|credential\\..*helper"
@@ -4229,6 +4291,12 @@ public final class BabyActionCatalog {
                 return null;
             }
             case "npx": case "bunx": case "pnpx":
+                // Round 7: only asking for the version or help runs nothing.
+                if (args.size() == 1 && (args.get(0).value.equals("--version")
+                    || args.get(0).value.equals("-v") || args.get(0).value.equals("--help")
+                    || args.get(0).value.equals("-h"))) {
+                    return null;
+                }
                 return name + " runs a downloaded package";
             case "pipx": {
                 String v = firstPositional(args);
@@ -4773,6 +4841,9 @@ public final class BabyActionCatalog {
                 return null;
             }
             case "chmod": case "chown": case "chgrp": {
+                // Round 7: tightening permissions is safe (chmod 600 ~/.ssh/id_ed25519). Only a
+                // looser or executable mode in a protected place asks.
+                if (name.equals("chmod") && chmodTightens(args)) return null;
                 boolean modeSeen = false;
                 for (Word a : args) {
                     String v = a.value;
@@ -4846,6 +4917,70 @@ public final class BabyActionCatalog {
     }
 
     /** Tracks the folder a {@code cd}/{@code pushd} moves into, as far as it can be known. */
+    /**
+     * Round 7: true only for a literal path that is {@code ~/.ssh} or {@code ~/.gnupg} (or the
+     * same under the Termux home) or something inside them. A path with {@code ..} or {@code .}
+     * parts, an expansion or a wildcard is not: it may only start like one of these.
+     */
+    static boolean isSecretFolderPath(@NonNull String target) {
+        if (target.indexOf('$') >= 0 || target.indexOf('`') >= 0 || target.indexOf('*') >= 0
+            || target.indexOf('?') >= 0 || target.indexOf('[') >= 0 || target.indexOf('{') >= 0) {
+            return false;
+        }
+        for (String part : target.split("/", -1)) {
+            if (part.equals("..") || part.equals(".")) return false;
+        }
+        String t = target.replaceAll("/{2,}", "/");
+        for (String root : new String[] {"~/", TERMUX_HOME + "/"}) {
+            for (String folder : new String[] {".ssh", ".gnupg"}) {
+                String base = root + folder;
+                if (t.equals(base) || t.startsWith(base + "/")) return true;
+            }
+        }
+        return false;
+    }
+
+    private static final java.util.regex.Pattern CHMOD_REMOVE_CLAUSE =
+        java.util.regex.Pattern.compile("[ugoa]*-[rwxXst]+|[ugo]+=|u=rw?|u=r");
+
+    /**
+     * Round 7: true when the {@code chmod} mode can only remove permissions: a numeric mode with
+     * nothing for group and others and no special bits ({@code 600}, {@code 400}, and {@code 700}
+     * on a folder or file under {@code ~/.ssh} or {@code ~/.gnupg}, where the owner needs it), or
+     * a symbolic mode made of removals ({@code go-rwx}, {@code a-x}). Anything that adds a bit,
+     * an owner-executable mode outside those two folders, or a mode it cannot read is not.
+     */
+    static boolean chmodTightens(@NonNull List<Word> args) {
+        String mode = null;
+        List<String> targets = new ArrayList<>();
+        for (Word a : args) {
+            String v = a.value;
+            if (a.live) return false;
+            if (v.startsWith("--reference")) return false;
+            if (v.startsWith("-") && v.length() > 1 && mode == null
+                && !v.matches("-[ugoa]*[-+=][rwxXst]*(,.*)?")) {
+                continue; // -R, -v, -c ... (a mode such as -x is read as a mode below)
+            }
+            if (mode == null) mode = v;
+            else targets.add(v);
+        }
+        if (mode == null || targets.isEmpty()) return false;
+        if (mode.matches("[0-7]{3,4}")) {
+            if (mode.length() == 4 && mode.charAt(0) != '0') return false;
+            String t = mode.substring(mode.length() - 3);
+            if (t.charAt(1) != '0' || t.charAt(2) != '0') return false;
+            if (((t.charAt(0) - '0') & 1) == 0) return true; // owner without execute
+            for (String target : targets) {
+                if (!isSecretFolderPath(target)) return false;
+            }
+            return true;
+        }
+        for (String clause : mode.split(",", -1)) {
+            if (!CHMOD_REMOVE_CLAUSE.matcher(clause).matches()) return false;
+        }
+        return true;
+    }
+
     private static void trackCd(@NonNull List<Word> args, @NonNull StrictState st) {
         String target = null;
         for (Word a : args) {

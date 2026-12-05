@@ -648,8 +648,7 @@ public class BabyDangerGateRound6Test {
         "mkdir proj && cd proj",
         "git clone https://github.com/user/repo && cd repo",
         "gcc hello.c -o hello && ./hello",
-        "for f in *.txt; do echo $f; done",
-        "x=ls; $x",
+        // Round 7 (strict policy): the for loop and "x=ls; $x" moved to the Round 7 must-ask table.
         "crontab -l",
         "tmux",
         "tmux ls",
@@ -657,11 +656,11 @@ public class BabyDangerGateRound6Test {
         "tmux new -s work",
         "screen -ls",
         "screen -r work",
-        "trap 'echo bye' EXIT",
+        // Round 7 (strict policy): trap moved to the Round 7 must-ask table.
         "python3 app.py --port 8080",
         "node server.js",
         "cd app && npm install && npm run dev",
-        "node --max-old-space-size=$MEM app.js",
+        // Round 7 (strict policy): an unquoted variable in an interpreter option asks.
         "ssh host include.sh",
         "python3 app.py $x",
     };
@@ -725,9 +724,10 @@ public class BabyDangerGateRound6Test {
 
     @Test
     public void aVariableHoldingAHarmlessCommandIsStillCalm_butItsCodeOptionsAreNot() {
-        assertNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
-        assertNull(BabyActionCatalog.assessDanger("x=ls; $x", none));
-        assertNull(BabyActionCatalog.assessDanger("$EDITOR notes.txt", none));
+        // Round 7 (strict policy, rule 1): a variable in command position asks, even a harmless one.
+        assertNotNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
+        assertNotNull(BabyActionCatalog.assessDanger("x=ls; $x", none));
+        assertNotNull(BabyActionCatalog.assessDanger("$EDITOR notes.txt", none));
         assertNotNull(BabyActionCatalog.assessDanger("$EDITOR -c id", none));
         assertNotNull(BabyActionCatalog.assessDanger("x=sh; $x -c id", none));
     }
