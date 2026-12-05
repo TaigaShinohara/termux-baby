@@ -89,6 +89,31 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         else onConfirmed.run();
     }
 
+    /**
+     * Starts the interrupted-install repair as a tracked run. The controller
+     * supplies {@code BabyRunSessions.startRepair()} here; without one the
+     * sheet starts the same command through the {@link RunSessionHost}.
+     */
+    interface RepairStarter {
+        @NonNull
+        BabyRunSession startRepair();
+    }
+
+    @Nullable
+    private RepairStarter repairStarter;
+
+    void setRepairStarter(@Nullable RepairStarter repairStarter) {
+        this.repairStarter = repairStarter;
+    }
+
+    /** The stop-install confirmation currently showing; it dies with this sheet. */
+    @Nullable
+    private AlertDialog stopConfirmDialog;
+    /** What the screen reader was last told, so a state is announced once. */
+    @Nullable
+    private String lastAnnouncement;
+    private final MaterialButton repairDismissButton;
+
     private final ImageView actionIconView;
     private final TextView titleView;
     private final CircularProgressIndicator progressView;
@@ -160,6 +185,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         statusHeadlineView = root.findViewById(R.id.runner_status_headline);
         summaryTextView = root.findViewById(R.id.runner_summary_text);
         recoveryButton = root.findViewById(R.id.runner_recovery_button);
+        repairDismissButton = root.findViewById(R.id.runner_repair_dismiss_button);
         tokensSection = root.findViewById(R.id.runner_tokens_section);
         tokenChips = root.findViewById(R.id.runner_token_chips);
         tokenMeaningView = root.findViewById(R.id.runner_token_meaning);
@@ -219,6 +245,13 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         primaryButton.setOnClickListener(v -> {
             if (!primaryGuard.tryAcquire()) return;
             BabyRunSession current = session;
+            if (current != null && current.isRunning() && !current.isStopping()
+                && isPackageRun(current) && current.hasStarted() && !current.isQueued()) {
+                // Stopping a package command half-way can leave the package
+                // system half-configured: say so before doing it.
+                confirmStopInstall(current);
+                return;
+            }
             if (current != null && current.isRunning()) {
                 current.cancel();
             }
@@ -226,6 +259,104 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         });
 
         setOnDismissListener(dialog -> detachSession());
+    }
+
+    private static boolean isPackageRun(@NonNull BabyRunSession run) {
+        return run.outputFormat == BabyAction.OutputFormat.INSTALL
+            || run.outputFormat == BabyAction.OutputFormat.UPDATE;
+    }
+
+    /** Asks before stopping a package install/update that is really running. */
+    private void confirmStopInstall(@NonNull BabyRunSession target) {
+        if (stopConfirmDialog != null && stopConfirmDialog.isShowing()) return;
+        Context ctx = getContext();
+        AlertDialog dialog = new AlertDialog.Builder(ctx)
+            .setTitle(R.string.baby_p2_stop_install_title)
+            .setMessage(R.string.baby_p1_stop_install_warning)
+            .setNegativeButton(R.string.baby_p2_stop_install_keep, null)
+            .setPositiveButton(R.string.baby_runner_cancel, (d, which) -> {
+                // It may have finished while the question was open.
+                if (target.isRunning()) target.cancel();
+                if (isShowing()) dismiss();
+            })
+            .create();
+        dialog.setOnDismissListener(d -> {
+            if (stopConfirmDialog == d) stopConfirmDialog = null;
+        });
+        stopConfirmDialog = dialog;
+        dialog.show();
+    }
+
+    /**
+     * Tells the screen reader about a STATE change (started, finished,
+     * failed) once. Live output lines never come through here, so a long
+     * install is not read out line by line.
+     */
+    private void announceState(@NonNull CharSequence text) {
+        String value = text.toString();
+        if (value.isEmpty() || value.equals(lastAnnouncement) || !isShowing()) return;
+        lastAnnouncement = value;
+        try {
+            statusHeadlineView.announceForAccessibility(value);
+        } catch (RuntimeException ignored) {
+            // Accessibility must never break the sheet.
+        }
+    }
+
+    /** Shows the repair offer for a failed package run. */
+    private void showRepairOffer(@Nullable BabyErrorTranslator.TranslatedError error) {
+        final String updateCommand = error != null && error.hasRepairAction()
+            && !BabyInterruptedRunStore.REPAIR_COMMAND.equals(error.repairCommand)
+            ? error.repairCommand : null;
+        final boolean packageListRepair = updateCommand != null;
+        recoveryButton.setVisibility(View.VISIBLE);
+        recoveryButton.setText(packageListRepair
+            ? R.string.baby_p2_repair_update_list
+            : R.string.baby_p1_repair_action);
+        recoveryButton.setOnClickListener(v -> {
+            if (!recoveryGuard.tryAcquire()) return;
+            if (!isShowing()) return;
+            startRepairRun(updateCommand);
+        });
+        if (!packageListRepair) {
+            repairDismissButton.setVisibility(View.VISIBLE);
+            repairDismissButton.setOnClickListener(v -> {
+                if (!recoveryGuard.tryAcquire()) return;
+                BabyInterruptedRunStore.clearRepair(getContext());
+                dismiss();
+            });
+        }
+    }
+
+    private void startRepairRun(@Nullable String updateCommand) {
+        Context ctx = getContext();
+        BabyRunSession created;
+        try {
+            if (updateCommand == null && repairStarter != null) {
+                created = repairStarter.startRepair();
+            } else if (updateCommand == null) {
+                created = runSessionHost.startRunSession(
+                    ctx.getString(R.string.baby_p1_repair_title),
+                    R.drawable.ic_baby_sparkle,
+                    BabyInterruptedRunStore.REPAIR_COMMAND,
+                    BabyAction.OutputFormat.INSTALL,
+                    BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS,
+                    null,
+                    BabyInterruptedRunStore.REPAIR_SOURCE_ID);
+            } else {
+                created = runSessionHost.startRunSession(
+                    ctx.getString(R.string.baby_p2_repair_update_list),
+                    R.drawable.ic_baby_install,
+                    updateCommand,
+                    BabyAction.OutputFormat.UPDATE,
+                    BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS,
+                    null,
+                    "baby_repair_update");
+            }
+        } catch (RuntimeException e) {
+            return;
+        }
+        bindSession(created);
     }
 
     /**
@@ -345,6 +476,8 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         resetSummaryChrome();
 
         bindTokens(newSession.sourceId, newSession.command);
+        lastAnnouncement = null;
+        repairDismissButton.setVisibility(View.GONE);
         recoveryButton.setVisibility(View.GONE);
         secondaryButton.setVisibility(View.GONE);
 
@@ -375,6 +508,8 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         @NonNull String displayToolName
     ) {
         detachSession();
+        lastAnnouncement = null;
+        repairDismissButton.setVisibility(View.GONE);
 
         String promptCommand = BabyActionCatalog.buildPackageInstallCommand(packageName);
 
@@ -437,6 +572,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         resetSummaryChrome();
         primaryButton.setText(R.string.baby_runner_cancel);
         updateGraduationRow(false);
+        announceState(statusHeadlineView.getText());
     }
 
     private void renderResult(@NonNull BabyCommandExecutor.ExecutionResult result) {
@@ -469,9 +605,11 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         else rawOutputTextView.setText(raw);
         setRawExpanded(true);
         recoveryButton.setVisibility(View.GONE);
+        repairDismissButton.setVisibility(View.GONE);
         secondaryButton.setVisibility(session != null ? View.VISIBLE : View.GONE);
         primaryButton.setText(R.string.baby_runner_close);
         updateGraduationRow(true);
+        announceState(getContext().getString(R.string.baby_runner_error_title));
     }
 
     private void renderResultUnsafe(@NonNull BabyCommandExecutor.ExecutionResult result) {
@@ -532,9 +670,11 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
             }
 
             recoveryButton.setVisibility(View.GONE);
+            repairDismissButton.setVisibility(View.GONE);
             secondaryButton.setVisibility(View.VISIBLE);
             primaryButton.setText(R.string.baby_runner_close);
 
+            announceState(getContext().getString(R.string.baby_runner_done) + ". " + friendlyText);
             performSuccessHaptic();
         } else {
             BabyErrorTranslator.TranslatedError error = BabyErrorTranslator.classify(result);
@@ -579,11 +719,19 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
             rawOutputTextView.setText(rawOutput);
         }
 
+        repairDismissButton.setVisibility(View.GONE);
+        BabyRunSession failed = session;
+        // The persisted marker says a package command was cut short earlier:
+        // offer the repair even when this particular error does not name it.
+        boolean pendingRepair = failed != null && isPackageRun(failed)
+            && BabyInterruptedRunStore.getPendingRepair(getContext()) != null;
         if (error.hasInstallAction() && error.suggestedPackage != null) {
             final String pkg = error.suggestedPackage;
             recoveryButton.setVisibility(View.VISIBLE);
             recoveryButton.setText(R.string.baby_runner_install_now);
             recoveryButton.setOnClickListener(v -> confirmAndInstall(pkg, pkg));
+        } else if (error.hasRepairAction() || pendingRepair) {
+            showRepairOffer(error);
         } else {
             recoveryButton.setVisibility(View.GONE);
         }
@@ -593,6 +741,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         secondaryButton.setVisibility(session != null ? View.VISIBLE : View.GONE);
         primaryButton.setText(R.string.baby_runner_close);
         updateGraduationRow(true);
+        announceState(getContext().getString(R.string.baby_runner_error_title) + ". " + friendlyMessage);
     }
 
     /**
@@ -645,6 +794,10 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
             installConfirmDialog.dismiss();
         }
         installConfirmDialog = null;
+        if (stopConfirmDialog != null && stopConfirmDialog.isShowing()) {
+            stopConfirmDialog.dismiss();
+        }
+        stopConfirmDialog = null;
         super.dismiss();
     }
 
