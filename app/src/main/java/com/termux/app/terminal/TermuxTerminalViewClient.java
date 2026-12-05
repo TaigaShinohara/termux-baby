@@ -250,7 +250,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public boolean onKeyDown(int keyCode, KeyEvent e, TerminalSession currentSession) {
         // A hidden terminal must never consume hardware keys (shortcuts,
         // Enter-to-close, volume virtual keys) while Baby Home is shown.
-        if (mActivity.isBabyModeActive()) return false;
+        // Swallow everything except system keys (Back, volume, power ...): "false"
+        // would let TerminalView type the key into the hidden session.
+        if (mActivity.isBabyModeActive()) return !e.isSystem();
         if (currentSession == null) return false;
 
         if (handleVirtualKeys(keyCode, e, true)) return true;
@@ -309,7 +311,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent e) {
-        if (mActivity.isBabyModeActive()) return false;
+        if (mActivity.isBabyModeActive()) return !e.isSystem();
 
         // If emulator is not set, like if bootstrap installation failed and user dismissed the error
         // dialog, then just exit the activity, otherwise they will be stuck in a broken state.
