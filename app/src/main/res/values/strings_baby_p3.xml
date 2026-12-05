@@ -14,5 +14,5 @@
     <string name="baby_p3_card_waiting">Waiting…</string>
     <string name="baby_p3_card_stopping">Stopping…</string>
     <!-- Close dialog for a terminal whose background jobs are also stopped. -->
-    <string name="baby_p3_session_close_tree_note">Programs started from it, including ones running in the background, will stop too.</string>
+    <string name="baby_p3_session_close_tree_note">Programs started from it, including ones running in the background, will stop too. Programs that deliberately keep themselves running on their own (such as servers or tmux) may continue.</string>
 </resources>

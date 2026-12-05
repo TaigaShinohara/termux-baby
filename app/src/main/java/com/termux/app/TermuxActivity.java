@@ -257,6 +257,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      */
     private boolean mOnboardingCancelledAwaitingIntent;
 
+    /**
+     * The user left onboarding on purpose (Back on its first page) during this
+     * process. A recreation (dark mode, font, language) must not bring it back.
+     */
+    private static volatile boolean sOnboardingUserExited;
+
     /** Optional extra a deliberate Back exit of onboarding may set; never re-shown then. */
     static final String EXTRA_ONBOARDING_USER_DISMISSED = BabyOnboardingActivity.EXTRA_ONBOARDING_USER_EXITED;
 
@@ -403,7 +409,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // app has been opened.
         TermuxUtils.sendTermuxOpenedBroadcast(this);
 
-        mIsOnboardingRequested = !mIsOnboardingInProgress
+        Intent launch = getIntent();
+        boolean showSessionAsked = launch != null && launch.getBooleanExtra(EXTRA_SHOW_SESSION, false);
+        mIsOnboardingRequested = !mIsOnboardingInProgress && !sOnboardingUserExited
+            && !showSessionAsked
             && BabyOnboardingActivity.shouldShowOnboarding(this);
     }
 
@@ -481,6 +490,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mIsVisible && mTermuxService != null && mTermuxService.isTermuxSessionsEmpty()) {
             ensureBootstrapAndInitialSession(null);
+        } else if (mIsVisible && mTermuxService != null) {
+            joinRunningInstallIfAny();
         }
         showOnboardingWhenReady();
         // No replacing intent followed the cancelled onboarding: it was a
@@ -585,11 +596,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // singleTask clears every activity above this one, which destroys a
         // running onboarding. If it was not completed, show it again once
         // this activity resumes (onResume -> showOnboardingWhenReady).
+        // A session somebody explicitly asked to see wins: onboarding is not
+        // forced back over it (it is offered again at the next start).
+        final boolean showSessionAsked = intent != null
+            && intent.getBooleanExtra(EXTRA_SHOW_SESSION, false);
         if ((mIsOnboardingInProgress || mOnboardingCancelledAwaitingIntent)
             && !BabyPreferences.isOnboardingCompleted(this)) {
             mIsOnboardingInProgress = false;
             mOnboardingCancelledAwaitingIntent = false;
-            mIsOnboardingRequested = true;
+            mIsOnboardingRequested = !showSessionAsked && !sOnboardingUserExited;
         }
 
         if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null) {
@@ -647,15 +662,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         setIntent(null);
 
         if (mTermuxService.isTermuxSessionsEmpty()) {
-            if (mIsVisible) {
+            if (mIsVisible || mIsOnboardingInProgress) {
+                // Onboarding may already cover this activity (the bind arrived
+                // after onStop): its "try" step needs the environment, so the
+                // install must not wait until onboarding is closed.
                 ensureBootstrapAndInitialSession(intent);
-            } else if (!mIsOnboardingInProgress) {
+            } else {
                 // The service connected while not in foreground - just bail out.
                 finishActivityIfNotFinishing();
             }
         } else {
             ensureHushLoginOnce();
             BabyShellDefaults.ensureDefaultShellFiles();
+            // An in-app repair started by an earlier instance (recreation):
+            // wait for it here, whatever the number of sessions.
+            joinRunningInstallIfAny();
             markBabyEnvironmentReady();
 
             // If termux was started from launcher "New session" shortcut and activity is recreated,
@@ -913,6 +934,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 @Override
                 public void onRunSessionsChanged() {
                     refreshSessionBar();
+                }
+
+                @Override
+                public void onRepairRequested() {
+                    // An explicit tap: no cooldown.
+                    mRepairOfferAt = 0L;
+                    startUserRepair();
                 }
             }, ((TermuxApplication) getApplication()).getBabyRunSessions());
         }
@@ -1599,10 +1627,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             return;
         }
         if (!shell.canExecute()) {
-            showToast(getString(R.string.baby_home_status_preparing), false);
+            offerRepairInsteadOfQueueing();
             return;
         }
         startProCommandSession(shell, optionalCommandToRun);
+    }
+
+    /** The shell is not usable: say why and lead to the repair, never silently wait. */
+    private void offerRepairInsteadOfQueueing() {
+        if (!TermuxInstaller.isInstallRunning() && !mIsBootstrapSetupRunning
+            && TermuxInstaller.isPrefixBroken(TermuxConstants.TERMUX_PREFIX_DIR)) {
+            mRepairOfferAt = 0L;
+            offerRepairIfBroken();
+        } else {
+            showToast(getString(R.string.baby_home_status_preparing), false);
+        }
     }
 
     private void startProCommandSession(@NonNull File shell, @NonNull String command) {
@@ -1619,7 +1658,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         final String command = mPendingProCommand;
         if (command == null || mTermuxService == null || mIsBootstrapSetupRunning) return;
         File shell = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR, "sh");
-        if (!shell.canExecute()) return; // stays queued until the environment is ready
+        if (!shell.canExecute()) {
+            // Queued only while something is actually going to make the shell
+            // usable; a broken prefix with no install would hold it forever.
+            if (!TermuxInstaller.isInstallRunning()
+                && TermuxInstaller.isPrefixBroken(TermuxConstants.TERMUX_PREFIX_DIR)) {
+                mPendingProCommand = null;
+                offerRepairInsteadOfQueueing();
+            }
+            return;
+        }
         mPendingProCommand = null;
         if (mIsBabyModeActive) {
             BabyPreferences.setBabyMode(this, false);
@@ -1822,6 +1870,23 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
+    /**
+     * Joins an install or repair that another (destroyed) instance started,
+     * or shows its parked failure in this live activity. True when this
+     * instance now waits for it.
+     */
+    private boolean joinRunningInstallIfAny() {
+        if (mIsBootstrapSetupRunning) return true;
+        if (mTermuxService == null || isFinishing() || isDestroyed()) return false;
+        mIsBootstrapSetupRunning = true;
+        if (TermuxInstaller.joinRunningInstallOrReportFailure(this,
+            () -> runOnUiThread(TermuxActivity.this::onBootstrapReady))) {
+            return true;
+        }
+        mIsBootstrapSetupRunning = false;
+        return false;
+    }
+
     private void ensureBootstrapAndInitialSession(@Nullable final Intent intent) {
         // One request per instance. Whether an install is already running
         // (an earlier instance before a recreation) is decided atomically by
@@ -1892,6 +1957,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mIsBabyEnvironmentReady = TermuxInstaller.isPrefixUsable(TermuxConstants.TERMUX_PREFIX_DIR);
         if (mBabyModeController != null) {
             mBabyModeController.setEnvironmentReady(mIsBabyEnvironmentReady);
+            mBabyModeController.setNeedsRepair(!mIsBabyEnvironmentReady && !mIsBootstrapSetupRunning
+                && !TermuxInstaller.isInstallRunning()
+                && TermuxInstaller.isPrefixBroken(TermuxConstants.TERMUX_PREFIX_DIR));
         }
         offerRepairIfBroken();
     }
@@ -1904,7 +1972,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      * "Not now" closes it, and it is re-checked on every resume.
      */
     private void offerRepairIfBroken() {
-        if (mIsBabyEnvironmentReady || mIsBootstrapSetupRunning
+        if (mIsBabyEnvironmentReady || mIsBootstrapSetupRunning || TermuxInstaller.isInstallRunning()
             || !mIsVisible || isFinishing() || isDestroyed() || mTermuxService == null) return;
         long now = android.os.SystemClock.elapsedRealtime();
         if (mRepairOfferAt != 0L && now - mRepairOfferAt < REPAIR_OFFER_COOLDOWN_MS) return;
@@ -2158,6 +2226,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             // intent (onNewIntent) decides, unless it was a deliberate exit.
             boolean userDismissed = data != null
                 && data.getBooleanExtra(EXTRA_ONBOARDING_USER_DISMISSED, false);
+            if (userDismissed) sOnboardingUserExited = true;
             mOnboardingCancelledAwaitingIntent = resultCode == RESULT_CANCELED
                 && !userDismissed && !BabyPreferences.isOnboardingCompleted(this);
             applyModeUi(BabyPreferences.isBabyMode(this), false);

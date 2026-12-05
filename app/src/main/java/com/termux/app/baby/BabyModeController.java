@@ -74,6 +74,13 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
          */
         default void onRunSessionsChanged() {
         }
+
+        /**
+         * The user tapped the "Needs repair" status on Easy Home: lead into
+         * the confirmed repair flow.
+         */
+        default void onRepairRequested() {
+        }
     }
 
     /** Run count at which a card promotes its command to the primary line. */
@@ -99,6 +106,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         };
 
     private final View headerRow;
+    private View statusBadge;
+    private boolean needsRepair;
     private final ImageView statusIconView;
     private final TextView statusTextView;
     private final LinearLayout gridContainer;
@@ -191,6 +200,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         this.runSessionRegistry = runSessions.registry;
 
         this.headerRow = babyHomeRoot.findViewById(R.id.baby_home_header_row);
+        this.statusBadge = babyHomeRoot.findViewById(R.id.baby_home_status_badge);
         this.statusIconView = babyHomeRoot.findViewById(R.id.baby_home_status_icon);
         this.statusTextView = babyHomeRoot.findViewById(R.id.baby_home_status_text);
         this.gridContainer = babyHomeRoot.findViewById(R.id.baby_action_grid);
@@ -264,6 +274,17 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      */
     public void setEnvironmentReady(boolean ready) {
         this.environmentReady = ready;
+        if (ready) this.needsRepair = false;
+        updateStatusBadge();
+    }
+
+    /**
+     * The environment is not ready and nothing is installing: the shell is
+     * broken. Easy Home then says so and offers the repair instead of an
+     * endless "Getting ready…".
+     */
+    public void setNeedsRepair(boolean needsRepair) {
+        this.needsRepair = needsRepair && !environmentReady;
         updateStatusBadge();
     }
 
@@ -487,6 +508,16 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
 
     private void confirmCommand(String title, String command, boolean custom, Runnable onConfirmed) {
         if (!isEasyShowable()) return;
+        confirmCommandChecked(title, command, custom, onConfirmed);
+    }
+
+    /**
+     * The confirm flow without the Easy Home gate. Callers gate on what fits
+     * their entry point: Home cards need Easy Home; a tap inside a visible
+     * runner sheet (also one opened from a Pro-mode chip) needs only the sheet.
+     */
+    private void confirmCommandChecked(String title, String command, boolean custom, Runnable onConfirmed) {
+        if (!canShowUi()) return;
         String danger = dangerMatch(command);
         if (danger != null) {
             showDangerConfirmDialog(danger, command, onConfirmed);
@@ -919,9 +950,18 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     @NonNull
     private BabyCommandRunnerSheet createRunnerSheet() {
         BabyCommandRunnerSheet sheet = new BabyCommandRunnerSheet(activity, this, proTerminalBridge);
-        sheet.setRunConfirmation((session, onConfirmed) -> confirmCommand(
-            session.title, session.command,
-            session.sourceId != null && session.sourceId.startsWith("custom_"), onConfirmed));
+        sheet.setRunConfirmation((session, onConfirmed) -> {
+            // A tap inside THIS visible sheet is a deliberate action even when
+            // the sheet was opened over the terminal from a Pro-mode chip. A
+            // stale swipe cannot get here: the sheet must be the live, shown
+            // sheet and the activity resumed.
+            if (activeSheet != sheet || !sheet.isShowing()
+                || !activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
+                return;
+            }
+            confirmCommandChecked(session.title, session.command,
+                session.sourceId != null && session.sourceId.startsWith("custom_"), onConfirmed);
+        });
         return sheet;
     }
 
@@ -1538,8 +1578,18 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         // is ready it leaves the home entirely (no permanent greeting noise
         // on a shortcut surface).
         headerRow.setVisibility(environmentReady ? View.GONE : View.VISIBLE);
+        if (statusBadge != null) {
+            boolean tappable = !environmentReady && needsRepair;
+            statusBadge.setClickable(tappable);
+            statusBadge.setOnClickListener(tappable ? v -> {
+                if (isEasyInteractive()) hostCallbacks.onRepairRequested();
+            } : null);
+            statusBadge.setContentDescription(tappable
+                ? activity.getString(R.string.baby_r3_status_needs_repair) : null);
+        }
         if (!environmentReady) {
-            statusTextView.setText(R.string.baby_home_status_preparing);
+            statusTextView.setText(needsRepair
+                ? R.string.baby_r3_status_needs_repair : R.string.baby_home_status_preparing);
             statusIconView.setImageResource(R.drawable.ic_baby_sparkle);
             ImageViewCompat.setImageTintList(
                 statusIconView,
