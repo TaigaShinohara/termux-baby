@@ -1031,11 +1031,14 @@ public final class BabyActionCatalog {
     private static final java.util.Set<String> DOWNLOADERS = new java.util.HashSet<>(
         Arrays.asList("curl", "wget", "aria2c", "scp", "rsync", "ftp", "tftp", "nc", "ncat",
             "socat"));
+    /** Placeholder marker: an operator character that sits inside quotes (see maskQuoted). */
+    private static final char MASK = (char) 1;
+    private static final String MASK_S = String.valueOf(MASK);
     /** awk programs that run commands: system(), getline from a command, print to a pipe. */
     private static final java.util.regex.Pattern AWK_RUNS_COMMANDS =
         java.util.regex.Pattern.compile(
             "\\bsystem\\b|\\bgetline\\b|\\b(?:print|printf)\\b[^;}]*"
-                + "(?<!\u0001p)\u0001p(?!\u0001p)");
+                + "(?<!" + MASK_S + "p)" + MASK_S + "p(?!" + MASK_S + "p)");
     private static final java.util.Set<String> AWKS = new java.util.HashSet<>(
         Arrays.asList("awk", "gawk", "mawk", "nawk", "busybox-awk"));
     private static final java.util.Set<String> SEDS = new java.util.HashSet<>(
@@ -1055,8 +1058,6 @@ public final class BabyActionCatalog {
     /** Variables that are fine to use as a command word (they hold a user-chosen program). */
     private static final java.util.Set<String> CALM_COMMAND_VARIABLES = new java.util.HashSet<>(
         Arrays.asList("editor", "visual", "pager", "browser"));
-    /** Placeholder marker: an operator character that sits inside quotes (see maskQuoted). */
-    private static final char MASK = '\u0001';
     private static final int MAX_PAYLOAD_DEPTH = 3;
     private static final java.util.Set<String> RUNS_TEXT = new java.util.HashSet<>(
         Arrays.asList("trap", "watch", "find", "ssh", "parallel", "script", "flock", "at",
