@@ -5,4 +5,11 @@
     <string name="baby_p3_session_close_ended_message">このセッションはすでに終了しています。</string>
     <!-- Session bar: the process did not exit after being stopped. -->
     <string name="baby_p3_session_close_failed">セッションを止められませんでした。ターミナルのメニューから「プロセスを強制終了」を試してください。</string>
+    <!-- Calculator / input dialogs: the text normalises to nothing (only spaces or invisible characters). -->
+    <string name="baby_p3_input_invalid">この入力は実行できません。もう一度入力してください。</string>
+    <string name="baby_p3_bar_queued">順番待ち</string>
+    <string name="baby_p3_bar_stopping">停止中…</string>
+    <string name="baby_p3_card_waiting">順番待ち…</string>
+    <string name="baby_p3_card_stopping">停止中…</string>
+    <string name="baby_p3_session_close_tree_note">ここから起動したプログラム（バックグラウンドのものを含む）も止まります。</string>
 </resources>

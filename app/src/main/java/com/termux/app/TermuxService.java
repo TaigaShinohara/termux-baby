@@ -767,12 +767,13 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 setCurrentStoredTerminalSession(newTerminalSession);
                 if (mTermuxTerminalSessionActivityClient != null)
                     mTermuxTerminalSessionActivityClient.setCurrentSession(newTerminalSession);
-                startTermuxActivity();
+                // Explicit request to SHOW the new session (Easy Home must not hide it).
+                startTermuxActivity(true);
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_KEEP_CURRENT_SESSION_AND_OPEN_ACTIVITY:
                 if (getTermuxSessionsSize() == 1)
                     setCurrentStoredTerminalSession(newTerminalSession);
-                startTermuxActivity();
+                startTermuxActivity(false);
                 break;
             case TERMUX_SERVICE.VALUE_EXTRA_SESSION_ACTION_SWITCH_TO_NEW_SESSION_AND_DONT_OPEN_ACTIVITY:
                 setCurrentStoredTerminalSession(newTerminalSession);
@@ -791,12 +792,13 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     /** Launch the {@link }TermuxActivity} to bring it to foreground. */
-    private void startTermuxActivity() {
+    private void startTermuxActivity(boolean showSession) {
         // For android >= 10, apps require Display over other apps permission to start foreground activities
         // from background (services). If it is not granted, then TermuxSessions that are started will
         // show in Termux notification but will not run until user manually clicks the notification.
         if (PermissionUtils.validateDisplayOverOtherAppsPermissionForPostAndroid10(this, true)) {
-            TermuxActivity.startTermuxActivity(this);
+            if (showSession) TermuxActivity.startTermuxActivityShowingSession(this);
+            else TermuxActivity.startTermuxActivity(this);
         } else {
             TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
             if (preferences == null) return;

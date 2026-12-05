@@ -481,16 +481,23 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         TermuxService service = mActivity.getTermuxService();
         if (service == null) return;
 
+        // Only the session on screen moves the screen: a background session
+        // that exits (plugin command, finished job) must never change what
+        // the user is looking at or typing into.
+        TerminalSession before = mActivity.getCurrentSession();
+        boolean wasCurrent = before == finishedSession;
+
         int index = service.removeTermuxSession(finishedSession);
 
         int size = service.getTermuxSessionsSize();
         if (size == 0) {
             // There are no sessions to show, so finish the activity.
             mActivity.finishActivityIfNotFinishing();
-        } else {
+        } else if (wasCurrent || before == null || service.getIndexOfSession(before) < 0) {
             if (index >= size) {
                 index = size - 1;
             }
+            if (index < 0) index = 0;
             TermuxSession termuxSession = service.getTermuxSession(index);
             if (termuxSession != null)
                 setCurrentSession(termuxSession.getTerminalSession());
