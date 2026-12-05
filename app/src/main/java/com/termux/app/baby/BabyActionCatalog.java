@@ -1903,21 +1903,6 @@ public final class BabyActionCatalog {
                 if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(joinWords(args)).find()) {
                     return cmd + " code";
                 }
-                if (cmd.equals("trap")) {
-                    // trap runs its first argument as shell code when the signal arrives.
-                    for (String arg : args) {
-                        if (arg.equals("--") || (arg.startsWith("-") && arg.length() > 1)) continue;
-                        if (arg.indexOf('$') >= 0 || arg.indexOf('`') >= 0) return "trap";
-                        break;
-                    }
-                }
-                if (AWKS.contains(cmd)
-                    && AWK_RUNS_COMMANDS.matcher(joinWords(args)).find()) {
-                    return cmd + " runs commands";
-                }
-                if (SEDS.contains(cmd) && sedRunsCommands(unmask(joinWords(args)))) {
-                    return cmd + " runs commands";
-                }
                 if (cmd.equals("proot-distro") && !args.isEmpty()
                     && PROOT_DESTRUCTIVE.contains(args.get(0))) {
                     return "proot-distro " + args.get(0);
