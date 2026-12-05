@@ -1909,9 +1909,6 @@ public final class BabyActionCatalog {
                     && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
                     return cmd + " runs commands";
                 }
-                if (SEDS.contains(cmd) && sedRunsCommands(unmask(joinWords(args)))) {
-                    return cmd + " runs commands";
-                }
                 if (cmd.equals("proot-distro") && !args.isEmpty()
                     && PROOT_DESTRUCTIVE.contains(args.get(0))) {
                     return "proot-distro " + args.get(0);
