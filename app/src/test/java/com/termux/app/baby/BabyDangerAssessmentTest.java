@@ -146,19 +146,45 @@ public class BabyDangerAssessmentTest {
     }
 
     @Test
-    public void redirectsThatTruncateFiles_areFlagged() {
+    public void redirectsOntoSensitiveFiles_areFlagged() {
         assertDangerousEvenWithEmptyList("echo hi > ~/.bashrc");
         assertDangerousEvenWithEmptyList("echo hi >~/.bashrc");
         assertDangerousEvenWithEmptyList("echo hi >> ~/.profile");
-        assertDangerousEvenWithEmptyList("echo hi >| important.db");
-        assertDangerousEvenWithEmptyList(": > important.db");
-        assertDangerousEvenWithEmptyList("echo hi &> out.log");
-        assertDangerousEvenWithEmptyList("echo hi &>out.log");
-        assertDangerousEvenWithEmptyList("echo hi >& out.log");
+        assertDangerousEvenWithEmptyList("echo hi >| ~/.bashrc");
+        assertDangerousEvenWithEmptyList(": > .bashrc");
+        assertDangerousEvenWithEmptyList("echo hi &> ~/.zshrc");
+        assertDangerousEvenWithEmptyList("echo hi >& $PREFIX/etc/profile");
+        assertDangerousEvenWithEmptyList("echo hi > $PREFIX/bin/ls");
         assertDangerousEvenWithEmptyList("cat /dev/zero > /dev/block/sda");
-        assertDangerousEvenWithEmptyList("echo hi 2>err.log");
-        assertDangerousEvenWithEmptyList("echo hi 1>out.log");
-        assertDangerousEvenWithEmptyList("echo hi > 'my file'");
+        assertDangerousEvenWithEmptyList("echo hi 2>.env");
+        assertDangerousEvenWithEmptyList("echo hi 1>~/.ssh/authorized_keys");
+        assertDangerousEvenWithEmptyList("echo hi > '.hidden file'");
+        assertDangerousEvenWithEmptyList("echo hi > /data/data/com.termux/files/usr/bin/ls");
+        assertDangerousEvenWithEmptyList("echo hi > /sdcard/Download/x");
+        assertDangerousEvenWithEmptyList("echo hi > ~/storage/downloads/x");
+        assertDangerousEvenWithEmptyList("echo hi > ../x");
+        assertDangerousEvenWithEmptyList("echo hi > $target");
+        assertDangerousEvenWithEmptyList("echo hi > $HOME/.bashrc");
+        assertDangerousEvenWithEmptyList("echo hi > *");
+    }
+
+    @Test
+    public void redirectsOntoOrdinaryFiles_areCalm() {
+        // L1: the first things a beginner saves are not "dangerous".
+        assertCalm("echo hi >> log.txt");
+        assertCalm("echo hi > out.txt");
+        assertCalm("echo hi >out.txt");
+        assertCalm("python3 a.py > out.txt");
+        assertCalm("python3 a.py >> out.txt 2>&1");
+        assertCalm("python3 script.py > result.txt");
+        assertCalm("echo hi > ~/notes/today.txt");
+        assertCalm("echo hi > $HOME/out.txt");
+        assertCalm("echo hi > ./out.txt");
+        assertCalm("echo hi > 'my file.txt'");
+        assertCalm("echo hi 2> err.log");
+        assertCalm("echo hi &> all.log");
+        assertCalm("echo hi >> /data/data/com.termux/files/home/log.txt");
+        assertCalm("ls > files.txt && wc -l < files.txt");
     }
 
     @Test
@@ -184,6 +210,7 @@ public class BabyDangerAssessmentTest {
         assertEquals("rm", BabyActionCatalog.assessDanger("x=rm; $x -rf ~", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x=\\rm; $x -rf ~", defaults));
         assertEquals("rm", BabyActionCatalog.assessDanger("x='r''m'; $x -rf ~", defaults));
+        // A whole-word $x of a harmless value stays calm.
         assertNull(BabyActionCatalog.assessDanger("x=ls; $x", defaults));
     }
 
