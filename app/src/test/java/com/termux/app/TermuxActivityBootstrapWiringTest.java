@@ -112,7 +112,7 @@ public class TermuxActivityBootstrapWiringTest {
         TermuxService service = new TermuxService();
         Field shellManager = TermuxService.class.getDeclaredField("mShellManager");
         shellManager.setAccessible(true);
-        shellManager.set(service, com.termux.shared.termux.shell.TermuxShellManager.getShellManager());
+        shellManager.set(service, com.termux.shared.termux.shell.TermuxShellManager.init(activity.getApplicationContext()));
         activity.onServiceConnected(new ComponentName(activity, TermuxService.class),
             service.onBind(new Intent(activity, TermuxService.class)));
         ShadowLooper.idleMainLooper();
