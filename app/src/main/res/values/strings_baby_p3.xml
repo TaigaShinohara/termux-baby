@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Session bar: closing a terminal chip whose process has already ended
+         (shown only for the last session, where closing also exits the app). -->
+    <string name="baby_p3_session_close_ended_message">This session has already finished.</string>
+    <!-- Session bar: the process did not exit after being stopped. -->
+    <string name="baby_p3_session_close_failed">Could not stop that session. Try the terminal menu\'s \"Kill process\".</string>
+</resources>

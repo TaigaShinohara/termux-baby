@@ -11,7 +11,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
-import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -89,7 +88,13 @@ import androidx.viewpager.widget.ViewPager;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A terminal emulator activity.
@@ -221,6 +226,52 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     };
     private boolean mIsBabyModeActive = false;
+
+    /** Guards against re-entrant rebuilds (pruning notifies the list, which refreshes the bar). */
+    private boolean mIsRefreshingSessionBar;
+
+    /** Chip dot animators of the CURRENT chips, cancelled on rebuild and onStop. */
+    private final List<ObjectAnimator> mDotPulseAnimators = new ArrayList<>();
+
+    /** Dialogs this activity shows; dismissed in onDestroy so none leaks its window. */
+    private final List<AlertDialog> mTrackedDialogs = new ArrayList<>();
+
+    /**
+     * The session that was current when Easy Home last took over the screen.
+     * Easy Home never changes the current session itself, so a different
+     * current session when a new intent arrives means something (a plugin
+     * RUN_COMMAND, a session action) asked for a session to be shown.
+     */
+    @Nullable
+    private TerminalSession mBabyBaselineSession;
+
+    /** Sessions closed from the bar while still running, waiting to exit. */
+    private static final int CLOSE_WATCH_INTERVAL_MS = 100;
+    private static final int CLOSE_WATCH_MAX_ATTEMPTS = 50;
+
+    /** Retained, finished sessions the user has already looked at (by handle). */
+    private final Set<String> mViewedFinishedSessions = new HashSet<>();
+
+    /** A Pro-mode command requested before the service was bound / bootstrap done. */
+    @Nullable
+    private String mPendingProCommand;
+
+    /** The intent that opened an install-in-progress activity instance. */
+    @Nullable
+    private Intent mBootstrapIntent;
+
+    /**
+     * Process-wide bootstrap guard. A recreation during the first install
+     * (language change, dark mode) must not start a second extraction into
+     * the same staging directory: the new instance waits for the first one
+     * to finish instead. The timestamp makes a failed install (whose
+     * completion callback never fires) expire so a later attempt can retry.
+     */
+    private static final AtomicLong sBootstrapStartedAt = new AtomicLong(0L);
+    private static final long BOOTSTRAP_STALE_MS = 10L * 60L * 1000L;
+    private static volatile WeakReference<TermuxActivity> sBootstrapOwner = new WeakReference<>(null);
+    private static volatile WeakReference<TermuxActivity> sLiveInstance = new WeakReference<>(null);
+
     private boolean mIsOnboardingInProgress;
     private boolean mIsOnboardingRequested;
     private boolean mIsBabyEnvironmentReady;
@@ -266,6 +317,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onCreate(savedInstanceState);
 
         setContentView(R.layout.activity_termux);
+        sLiveInstance = new WeakReference<>(this);
 
         // Load termux shared preferences
         // This will also fail if TermuxConstants.TERMUX_PACKAGE_NAME does not equal applicationId
@@ -306,6 +358,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         registerForContextMenu(mTerminalView);
 
         setBabyModeViews();
+        if (mBabyModeController != null) mBabyModeController.restoreState(savedInstanceState);
 
         ensureHushLoginOnce();
 
@@ -348,6 +401,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         mIsVisible = true;
 
+        // The chip pulse animators were stopped in onStop; rebuild the bar so
+        // live chips pulse again.
+        mSessionBarSignature = null;
+
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onStart();
 
@@ -388,6 +445,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 updateBabySystemBarsAppearance(true);
             }
         }
+        // Whatever happened while we were away (service restarted, session
+        // removed from the drawer), the bar and the visible session must
+        // agree with the service again.
+        ensureCurrentSessionAlive();
 
         // Reload Extra Keys immediately if the user changed the preset in Settings
         String currentExtraKeysPreset = BabyPreferences.getExtraKeysPreset(this);
@@ -433,9 +494,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         removeTermuxActivityRootViewGlobalLayoutListener();
 
         mSessionBarHandler.removeCallbacks(mSessionBarPoll);
+        // A pulsing dot on an invisible activity only burns battery.
+        cancelDotPulseAnimators();
+        mSessionBarSignature = null; // restart live chips' pulse on the next start
 
         unregisterTermuxActivityBroadcastReceiver();
-        getDrawer().closeDrawers();
+        DrawerLayout drawer = getDrawer();
+        if (drawer != null) drawer.closeDrawers();
     }
 
     @Override
@@ -446,7 +511,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         // Stop the session-bar poller here too (onStop alone is not a
         // guarantee — a destroy without a preceding stop would leak it).
-        mSessionBarHandler.removeCallbacks(mSessionBarPoll);
+        mSessionBarHandler.removeCallbacksAndMessages(null);
+        cancelDotPulseAnimators();
+        dismissTrackedDialogs();
+
+        if (sLiveInstance.get() == this) sLiveInstance = new WeakReference<>(null);
+        if (isFinishing() && sBootstrapOwner.get() == this) {
+            // The user left while the installer was up: let a later start retry.
+            sBootstrapStartedAt.set(0L);
+            sBootstrapOwner = new WeakReference<>(null);
+        }
 
         if (mBabyModeController != null) {
             mBabyModeController.destroy();
@@ -476,6 +550,66 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         saveTerminalToolbarTextInput(savedInstanceState);
         savedInstanceState.putBoolean(ARG_ACTIVITY_RECREATED, true);
         savedInstanceState.putBoolean(ARG_ONBOARDING_IN_PROGRESS, mIsOnboardingInProgress);
+        // Open sheet / typed-but-unsent dialog text survive recreation (the
+        // activity is recreated on dark-mode, font-scale and language changes).
+        if (mBabyModeController != null) mBabyModeController.saveState(savedInstanceState);
+    }
+
+    /**
+     * singleTask: a notification tap, launcher shortcut or plugin intent
+     * arrives here instead of creating an instance.
+     */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Logger.logDebug(LOG_TAG, "onNewIntent");
+        if (mIsInvalidState) return;
+
+        // singleTask clears every activity above this one, which destroys a
+        // running onboarding. If it was not completed, show it again once
+        // this activity resumes (onResume -> showOnboardingWhenReady).
+        if (mIsOnboardingInProgress && !BabyPreferences.isOnboardingCompleted(this)) {
+            mIsOnboardingInProgress = false;
+            mIsOnboardingRequested = true;
+        }
+
+        if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null) {
+            // Not bound yet: onServiceConnected consumes getIntent().
+            setIntent(intent);
+            return;
+        }
+        setIntent(null);
+
+        if (intent != null && Intent.ACTION_RUN.equals(intent.getAction())) {
+            // Launcher "New session" shortcut while the activity is alive.
+            if (mTermuxService.isTermuxSessionsEmpty()) {
+                ensureBootstrapAndInitialSession(intent);
+            } else {
+                boolean isFailSafe = intent.getBooleanExtra(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+                mTermuxTerminalSessionActivityClient.addNewSession(isFailSafe, null);
+                showRequestedSessionInPro();
+            }
+        } else {
+            // RUN_COMMAND / session actions made another session current
+            // behind Easy Home: bring it to the front instead of hiding it.
+            TerminalSession current = getCurrentSession();
+            boolean baselineAlive = mBabyBaselineSession != null
+                && mTermuxService.getIndexOfSession(mBabyBaselineSession) >= 0;
+            if (mIsBabyModeActive && current != null && current != mBabyBaselineSession
+                && mTermuxService.getIndexOfSession(current) >= 0) {
+                // Only a switch away from a session that still exists is a
+                // request; if the old one just exited, the terminal merely
+                // moved on by itself and Easy Home stays.
+                if (baselineAlive) showRequestedSessionInPro();
+                else mBabyBaselineSession = current;
+            }
+        }
+        refreshSessionBar();
+    }
+
+    /** A session was explicitly requested (shortcut, plugin): show the terminal, not Easy Home. */
+    private void showRequestedSessionInPro() {
+        if (mIsBabyModeActive) switchToProMode(null);
     }
 
 
@@ -491,6 +625,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     public void onServiceConnected(ComponentName componentName, IBinder service) {
         Logger.logDebug(LOG_TAG, "onServiceConnected");
 
+        if (isFinishing() || isDestroyed()) return;
         mTermuxService = ((TermuxService.LocalBinder) service).service;
 
         setTermuxSessionsListView();
@@ -517,14 +652,20 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 // Android 7.1 app shortcut from res/xml/shortcuts.xml.
                 boolean isFailSafe = intent.getBooleanExtra(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
                 mTermuxTerminalSessionActivityClient.addNewSession(isFailSafe, null);
+                // The user asked for a session: do not hide it behind Easy Home.
+                showRequestedSessionInPro();
             } else {
                 mTermuxTerminalSessionActivityClient.setCurrentSession(mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast());
             }
+            mBabyBaselineSession = getCurrentSession();
             showOnboardingWhenReady();
         }
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
+
+        runPendingProCommand();
+        refreshSessionBar();
     }
 
     @Override
@@ -532,6 +673,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         Logger.logDebug(LOG_TAG, "onServiceDisconnected");
 
         // Respect being stopped from the {@link TermuxService} notification action.
+        mTermuxService = null;
         finishActivityIfNotFinishing();
     }
 
@@ -774,36 +916,166 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         applyModeUi(BabyPreferences.isBabyMode(this), false);
     }
 
+    /** Shows a dialog that is dismissed with the activity (no leaked window). */
+    private void showTrackedDialog(@NonNull AlertDialog dialog) {
+        if (isFinishing() || isDestroyed()) return;
+        mTrackedDialogs.add(dialog);
+        dialog.setOnDismissListener(d -> mTrackedDialogs.remove(dialog));
+        try {
+            dialog.show();
+        } catch (RuntimeException e) {
+            mTrackedDialogs.remove(dialog);
+        }
+    }
+
+    private void dismissTrackedDialogs() {
+        for (AlertDialog dialog : new ArrayList<>(mTrackedDialogs)) {
+            try {
+                dialog.setOnDismissListener(null);
+                if (dialog.isShowing()) dialog.dismiss();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        mTrackedDialogs.clear();
+    }
+
     /**
-     * Closing a terminal session from the bar kills its shell instantly, so
-     * it always asks first — an agent running in that terminal would
-     * otherwise be destroyed by a tidy-up tap. Closing the last session also
-     * exits the app (stock Termux behavior), which the message calls out.
+     * The close (X) button of a terminal chip. A session that is already
+     * finished and is NOT the last one has nothing left to lose, so it just
+     * goes. A running one, or the last one (closing it exits the app), asks
+     * first. After the confirmation a running process is actually killed
+     * (SIGKILL, same as the drawer's "Kill process") and the session leaves
+     * the service list as soon as it has exited.
      */
-    private void confirmCloseTerminalSession(@NonNull TerminalSession terminalSession) {
-        if (mTermuxService == null) return;
-        boolean isLast = mTermuxService.getTermuxSessions().size() <= 1;
-        String message = getString(R.string.baby_session_close_terminal_message);
+    private void requestCloseTerminalSession(@NonNull TerminalSession terminalSession) {
+        TermuxService service = mTermuxService;
+        if (service == null || service.getIndexOfSession(terminalSession) < 0) {
+            // Already gone (stale chip): just redraw.
+            mSessionBarSignature = null;
+            refreshSessionBar();
+            return;
+        }
+        final boolean running = terminalSession.isRunning();
+        final boolean isLast = service.getTermuxSessionsSize() <= 1;
+        if (!running && !isLast) {
+            removeTerminalSession(terminalSession);
+            return;
+        }
+        String message = getString(running
+            ? R.string.baby_session_close_terminal_message
+            : R.string.baby_p3_session_close_ended_message);
         if (isLast) {
             message += "\n" + getString(R.string.baby_session_close_last_message);
         }
-        new AlertDialog.Builder(this)
+        showTrackedDialog(new AlertDialog.Builder(this)
             .setTitle(R.string.baby_session_close_title)
             .setMessage(message)
             .setNegativeButton(R.string.baby_install_confirm_cancel, null)
-            .setPositiveButton(R.string.baby_session_close_button, (dialog, which) -> {
-                if (mTermuxService != null) {
-                    mTermuxService.removeTermuxSession(terminalSession);
-                }
+            .setPositiveButton(R.string.baby_session_close_button,
+                (dialog, which) -> closeTerminalSessionNow(terminalSession))
+            .create());
+    }
+
+    private void closeTerminalSessionNow(@NonNull TerminalSession terminalSession) {
+        TermuxService service = mTermuxService;
+        if (service == null || service.getIndexOfSession(terminalSession) < 0) {
+            mSessionBarSignature = null;
+            refreshSessionBar();
+            return;
+        }
+        if (terminalSession.isRunning()) {
+            terminalSession.finishIfRunning();
+            watchSessionExitThenRemove(terminalSession, 0);
+        } else {
+            removeTerminalSession(terminalSession);
+        }
+    }
+
+    /**
+     * SIGKILL is delivered asynchronously: the session only reports
+     * "finished" once the process exit has been observed. Poll briefly (main
+     * thread, cancelled with the activity) and remove it then.
+     */
+    private void watchSessionExitThenRemove(@NonNull TerminalSession terminalSession, int attempt) {
+        mSessionBarHandler.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (!terminalSession.isRunning()) {
+                removeTerminalSession(terminalSession);
+            } else if (attempt < CLOSE_WATCH_MAX_ATTEMPTS) {
+                watchSessionExitThenRemove(terminalSession, attempt + 1);
+            } else {
+                showToast(getString(R.string.baby_p3_session_close_failed), true);
                 mSessionBarSignature = null;
                 refreshSessionBar();
-            })
-            .show();
+            }
+        }, CLOSE_WATCH_INTERVAL_MS);
+    }
+
+    /**
+     * Removes a FINISHED terminal session. Unlike the Enter-key path used by
+     * the terminal ({@code removeFinishedSession}, written for "Enter on the
+     * session on screen"), this only moves the visible session when the
+     * removed one WAS the visible one; closing any other chip never changes
+     * what the user is looking at. If it was the last session the app exits
+     * (the confirmation already said so).
+     */
+    private void removeTerminalSession(@NonNull TerminalSession terminalSession) {
+        TermuxService service = mTermuxService;
+        if (service == null) return;
+
+        TerminalSession before = getCurrentSession();
+        boolean wasCurrent = before == terminalSession;
+        int index = service.removeTermuxSession(terminalSession);
+        if (index < 0) {
+            mSessionBarSignature = null;
+            refreshSessionBar();
+            return;
+        }
+        if (service.getIndexOfSession(terminalSession) >= 0) {
+            // finish() ignores a session whose process is still alive.
+            mSessionBarSignature = null;
+            refreshSessionBar();
+            return;
+        }
+        mViewedFinishedSessions.remove(terminalSession.mHandle);
+
+        int size = service.getTermuxSessionsSize();
+        if (size == 0) {
+            finishActivityIfNotFinishing();
+            return;
+        }
+        if (wasCurrent || before == null || service.getIndexOfSession(before) < 0) {
+            TermuxSession next = service.getTermuxSession(Math.min(index, size - 1));
+            if (next != null && mTermuxTerminalSessionActivityClient != null) {
+                mTermuxTerminalSessionActivityClient.setCurrentSession(next.getTerminalSession());
+            }
+            if (mIsBabyModeActive) mBabyBaselineSession = getCurrentSession();
+        }
+        termuxSessionListNotifyUpdated();
+        mSessionBarSignature = null;
+        refreshSessionBar();
+    }
+
+    /**
+     * Keeps the visible terminal attached to a session the service still
+     * holds. Covers a service that restarted, or a session removed from the
+     * drawer, while the activity was in the background.
+     */
+    private void ensureCurrentSessionAlive() {
+        TermuxService service = mTermuxService;
+        if (service == null || mTermuxTerminalSessionActivityClient == null) return;
+        TerminalSession current = getCurrentSession();
+        if (current != null && service.getIndexOfSession(current) >= 0) return;
+        TermuxSession last = service.getLastTermuxSession();
+        if (last != null) {
+            mTermuxTerminalSessionActivityClient.setCurrentSession(last.getTerminalSession());
+            if (mIsBabyModeActive) mBabyBaselineSession = getCurrentSession();
+        }
     }
 
     /** Asks before the bar's close button stops a still-running Baby run. */
     private void confirmCloseRunSession(@NonNull BabyRunSession runSession) {
-        new AlertDialog.Builder(this)
+        showTrackedDialog(new AlertDialog.Builder(this)
             .setTitle(R.string.baby_session_close_title)
             .setMessage(getString(R.string.baby_session_close_run_message, runSession.title))
             .setNegativeButton(R.string.baby_install_confirm_cancel, null)
@@ -813,7 +1085,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 }
                 refreshSessionBar();
             })
-            .show();
+            .create());
     }
 
     /**
@@ -901,6 +1173,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean isModeSwipeBlockedStart(@NonNull MotionEvent ev) {
         // The drawer's open edge is the left of this window, so window X.
         if (ev.getX() <= modeSwipeDrawerEdgePx()) return true;
+        if (!mIsBabyModeActive && mTerminalView != null) {
+            // Dragging a text selection handle, or a swipe an app in the
+            // terminal (tmux, vim with mouse on) receives as mouse events,
+            // is not a request to switch modes.
+            if (mTerminalView.isSelectingText()) return true;
+            TerminalSession session = getCurrentSession();
+            if (session != null && session.getEmulator() != null
+                && session.getEmulator().isMouseTrackingActive()) return true;
+        }
         // The chip bar and extra keys are located on screen, so raw X/Y.
         if (isPointInView(mSessionBar, ev.getRawX(), ev.getRawY())) return true;
         return isPointInView(getTerminalToolbarViewPager(), ev.getRawX(), ev.getRawY());
@@ -935,6 +1216,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private void animateModeSwitch(boolean toBaby) {
         View content = findViewById(R.id.activity_termux_root_relative_layout);
         if (content == null || content.getWidth() == 0) return;
+        content.animate().cancel(); // a rapid second switch restarts cleanly
         float from = (toBaby ? -1f : 1f) * content.getWidth() * 0.22f;
         content.setTranslationX(from);
         content.setAlpha(0.55f);
@@ -965,7 +1247,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /** Gentle alpha pulse for a live session chip's dot; stops on detach. */
-    static void startSessionDotPulse(@NonNull final View dot) {
+    static ObjectAnimator startSessionDotPulse(@NonNull final View dot) {
         final ObjectAnimator animator = ObjectAnimator.ofFloat(dot, View.ALPHA, 1f, 0.25f);
         animator.setDuration(950L);
         animator.setRepeatMode(ValueAnimator.REVERSE);
@@ -982,6 +1264,12 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
         });
         animator.start();
+        return animator;
+    }
+
+    private void cancelDotPulseAnimators() {
+        for (ObjectAnimator animator : mDotPulseAnimators) animator.cancel();
+        mDotPulseAnimators.clear();
     }
 
     /**
@@ -994,7 +1282,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      */
     private void refreshSessionBar() {
         if (mSessionBar == null || mSessionBarChips == null) return;
+        if (mIsRefreshingSessionBar) return; // pruning below re-notifies the list
+        mIsRefreshingSessionBar = true;
+        try {
+            refreshSessionBarInternal();
+        } finally {
+            mIsRefreshingSessionBar = false;
+        }
+    }
 
+    private void refreshSessionBarInternal() {
         if (mBabyModeController != null) {
             // Finished sessions the user already saw (e.g. watched to
             // completion in the runner sheet) leave the bar here.
@@ -1005,16 +1302,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             ? mBabyModeController.getRunSessionRegistry().getSessions()
             : java.util.Collections.emptyList();
 
+        pruneViewedFinishedSessions();
+
         // The bar shows in BOTH modes (it is also the terminal tab's session
-        // switcher): every live terminal session gets a chip, including the
-        // one currently on screen in Pro mode, which is marked "showing".
+        // switcher): every terminal session gets a chip, including the one
+        // currently on screen in Pro mode, which is marked "showing". A
+        // finished session stays (as "done"/"failed") until the user closes
+        // it: it still counts toward the session limit and is otherwise
+        // unreachable in Easy mode.
         final TerminalSession currentSession = mIsBabyModeActive ? null : getCurrentSession();
         java.util.List<TerminalSession> terminalSessions = new java.util.ArrayList<>();
         if (mTermuxService != null) {
-            for (TermuxSession termuxSession : mTermuxService.getTermuxSessions()) {
+            // Copy: the service list is mutated by other callbacks.
+            for (TermuxSession termuxSession : new ArrayList<>(mTermuxService.getTermuxSessions())) {
                 TerminalSession terminalSession = termuxSession.getTerminalSession();
                 if (terminalSession == null) continue;
-                if (!terminalSession.isRunning() && !termuxSession.shouldRetainTranscriptOnExit()) continue;
                 terminalSessions.add(terminalSession);
             }
         }
@@ -1028,6 +1330,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             signature.append('t').append(System.identityHashCode(t));
             // Include the name: renaming a session must rebuild its chip.
             signature.append(':').append(t.mSessionName).append(':').append(t.isRunning());
+            if (!t.isRunning()) signature.append(':').append(t.getExitStatus());
             if (t == currentSession) signature.append('*');
             signature.append(';');
         }
@@ -1035,6 +1338,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (newSignature.equals(mSessionBarSignature)) return;
         mSessionBarSignature = newSignature;
 
+        cancelDotPulseAnimators();
         mSessionBarChips.removeAllViews();
         android.view.LayoutInflater inflater = android.view.LayoutInflater.from(this);
 
@@ -1095,7 +1399,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             boolean running = terminalSession.isRunning();
             if (dot != null && running) {
                 dot.setVisibility(View.VISIBLE);
-                startSessionDotPulse(dot);
+                mDotPulseAnimators.add(startSessionDotPulse(dot));
             }
             boolean isCurrent = terminalSession == currentSession;
             if (running) {
@@ -1106,60 +1410,155 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
             chip.setContentDescription(title.getText() + ". " + state.getText());
             chip.setOnClickListener(v -> {
-                if (isCurrent) return; // Already on screen.
+                TermuxService service = mTermuxService;
+                if (service == null || service.getIndexOfSession(terminalSession) < 0) {
+                    // The chip is stale (session exited or was removed): never
+                    // attach a session the service no longer holds.
+                    mSessionBarSignature = null;
+                    refreshSessionBar();
+                    return;
+                }
+                // Decided NOW, not when the chip was built: the user may have
+                // switched sessions from the drawer or by swiping since.
+                if (!mIsBabyModeActive && terminalSession == getCurrentSession()) return;
                 if (mTermuxTerminalSessionActivityClient != null) {
                     mTermuxTerminalSessionActivityClient.setCurrentSession(terminalSession);
                 }
                 switchToProMode(null);
             });
             View termClose = chip.findViewById(R.id.chip_close);
-            termClose.setOnClickListener(v -> {
-                if (terminalSession.isRunning()) confirmCloseTerminalSession(terminalSession);
-                else mTermuxTerminalSessionActivityClient.removeFinishedSession(terminalSession);
-            });
+            termClose.setOnClickListener(v -> requestCloseTerminalSession(terminalSession));
             mSessionBarChips.addView(chip);
         }
 
         mSessionBar.setVisibility(mSessionBarChips.getChildCount() > 0 ? View.VISIBLE : View.GONE);
     }
 
+    /**
+     * Retained command sessions (agent launches, "Open in Pro" runs) are
+     * never auto-removed on exit, so they would pile up to the session
+     * limit. Once the user has looked at a finished one and moved on, it is
+     * removed. Never touches a running session, the visible/current session
+     * or the last remaining session.
+     */
+    private void pruneViewedFinishedSessions() {
+        TermuxService service = mTermuxService;
+        if (service == null) return;
+        TerminalSession current = getCurrentSession();
+        if (!mIsBabyModeActive && current != null && !current.isRunning()) {
+            TermuxSession ts = service.getTermuxSessionForTerminalSession(current);
+            if (ts != null && ts.shouldRetainTranscriptOnExit()) {
+                mViewedFinishedSessions.add(current.mHandle);
+            }
+        }
+        if (mViewedFinishedSessions.isEmpty()) return;
+        for (TermuxSession ts : new ArrayList<>(service.getTermuxSessions())) {
+            TerminalSession t = ts.getTerminalSession();
+            if (t == null || t == current || t.isRunning()) continue;
+            if (!mViewedFinishedSessions.contains(t.mHandle)) continue;
+            if (service.getTermuxSessionsSize() <= 1) break;
+            service.removeTermuxSession(t);
+            if (service.getIndexOfSession(t) < 0) mViewedFinishedSessions.remove(t.mHandle);
+        }
+    }
+
+    /**
+     * Makes room for one more session when the list is full, by dropping the
+     * oldest FINISHED session that is not on screen. A running session is
+     * never removed.
+     */
+    private void makeRoomForNewSession() {
+        TermuxService service = mTermuxService;
+        if (service == null || service.getTermuxSessionsSize() < MAX_SESSIONS_FOR_ROOM) return;
+        TerminalSession current = getCurrentSession();
+        TermuxSession victim = null;
+        for (TermuxSession ts : service.getTermuxSessions()) {
+            TerminalSession t = ts.getTerminalSession();
+            if (t == null || t == current || t.isRunning()) continue;
+            if (victim == null || (ts.shouldRetainTranscriptOnExit()
+                && !victim.shouldRetainTranscriptOnExit())) {
+                victim = ts;
+            }
+        }
+        if (victim != null) service.removeTermuxSession(victim.getTerminalSession());
+    }
+
+    /** Mirrors TermuxTerminalSessionActivityClient.MAX_SESSIONS (8). */
+    private static final int MAX_SESSIONS_FOR_ROOM = 8;
+
     public boolean isBabyModeActive() {
         return mIsBabyModeActive;
     }
 
     public void switchToBabyMode() {
+        // Rapid taps / flings on the mode switcher: already there, nothing to do.
+        if (mIsBabyModeActive) return;
         BabyPreferences.setBabyMode(this, true);
         applyModeUi(true, false);
     }
 
     public void switchToProMode(@Nullable String optionalCommandToRun) {
-        BabyPreferences.setBabyMode(this, false);
-        applyModeUi(false, true);
-        if (optionalCommandToRun != null && !optionalCommandToRun.trim().isEmpty()) {
-            File shell = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR, "sh");
-            if (!shell.canExecute() || mTermuxService == null) {
-                showToast(getString(R.string.baby_home_status_preparing), false);
-                return;
-            }
-            mTermuxTerminalSessionActivityClient.addCommandSession(
-                shell.getAbsolutePath(), optionalCommandToRun,
-                TermuxConstants.TERMUX_HOME_DIR.getAbsolutePath());
-            refreshSessionBar();
+        if (mIsBabyModeActive) {
+            BabyPreferences.setBabyMode(this, false);
+            applyModeUi(false, true);
         }
+        if (optionalCommandToRun == null || optionalCommandToRun.trim().isEmpty()) return;
+
+        File shell = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR, "sh");
+        if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null
+            || mIsBootstrapSetupRunning) {
+            // Not bound yet (just after a recreation) or the environment is
+            // still being installed: remember the command and run it as soon
+            // as it can, instead of dropping it.
+            mPendingProCommand = optionalCommandToRun;
+            showToast(getString(R.string.baby_home_status_preparing), false);
+            return;
+        }
+        if (!shell.canExecute()) {
+            showToast(getString(R.string.baby_home_status_preparing), false);
+            return;
+        }
+        startProCommandSession(shell, optionalCommandToRun);
+    }
+
+    private void startProCommandSession(@NonNull File shell, @NonNull String command) {
+        if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null) return;
+        makeRoomForNewSession();
+        mTermuxTerminalSessionActivityClient.addCommandSession(
+            shell.getAbsolutePath(), command,
+            TermuxConstants.TERMUX_HOME_DIR.getAbsolutePath());
+        refreshSessionBar();
+    }
+
+    /** Runs a command queued by {@link #switchToProMode} once the service is bound. */
+    private void runPendingProCommand() {
+        final String command = mPendingProCommand;
+        if (command == null || mTermuxService == null || mIsBootstrapSetupRunning) return;
+        File shell = new File(TermuxConstants.TERMUX_BIN_PREFIX_DIR, "sh");
+        if (!shell.canExecute()) return; // stays queued until the environment is ready
+        mPendingProCommand = null;
+        if (mIsBabyModeActive) {
+            BabyPreferences.setBabyMode(this, false);
+            applyModeUi(false, true);
+        }
+        startProCommandSession(shell, command);
     }
 
     /**
      * Shows the command for manual entry without writing to an existing terminal.
      */
     public void typeCommandInProTerminal(@Nullable String commandToType) {
-        BabyPreferences.setBabyMode(this, false);
-        applyModeUi(false, true);
+        if (mIsBabyModeActive) {
+            BabyPreferences.setBabyMode(this, false);
+            applyModeUi(false, true);
+        }
         if (commandToType != null && !commandToType.trim().isEmpty()) {
             AlertDialog preview = new AlertDialog.Builder(this)
                 .setTitle(R.string.baby_runner_type_myself)
                 .setMessage(commandToType)
                 .setPositiveButton(android.R.string.ok, null)
-                .show();
+                .create();
+            showTrackedDialog(preview);
             TextView commandPreview = preview.findViewById(android.R.id.message);
             if (commandPreview != null) commandPreview.setTextIsSelectable(true);
         }
@@ -1207,10 +1606,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
             setMargins();
 
-            if (mTerminalView != null) {
-                KeyboardUtils.hideSoftKeyboard(this, mTerminalView);
-                mTerminalView.clearFocus();
-            }
+            lockTerminalForBabyMode(true);
+            mBabyBaselineSession = getCurrentSession();
             getWindow().getDecorView().setBackgroundColor(ContextCompat.getColor(this, R.color.baby_bg));
             updateBabySystemBarsAppearance(true);
         } else {
@@ -1227,6 +1624,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             if (drawer != null) {
                 drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
             }
+            lockTerminalForBabyMode(false);
             setMargins();
             if (toolbarPager != null && mPreferences != null) {
                 toolbarPager.setVisibility(mPreferences.shouldShowTerminalToolbar() ? View.VISIBLE : View.GONE);
@@ -1247,6 +1645,41 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         placeSessionBar();
         refreshSessionBar();
+    }
+
+    /**
+     * Makes the terminal truly inert while Easy Home is shown: it is
+     * INVISIBLE (no touches, no focus, no IME connection, skipped by
+     * TalkBack) and not focusable, any text selection is ended, and the
+     * keyboard is hidden. Pro mode reverses all of it. Without this the live
+     * terminal sat under Easy Home and received taps in uncovered strips,
+     * hardware keys, paste and accessibility actions.
+     */
+    private void lockTerminalForBabyMode(boolean locked) {
+        if (mTerminalView == null) return;
+        if (locked) {
+            if (mTerminalView.isSelectingText()) mTerminalView.stopTextSelectionMode();
+            KeyboardUtils.hideSoftKeyboard(this, mTerminalView);
+            mTerminalView.clearFocus();
+            mTerminalView.setFocusable(false);
+            mTerminalView.setFocusableInTouchMode(false);
+            mTerminalView.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            mTerminalView.setVisibility(View.INVISIBLE);
+            closeContextMenuQuietly();
+        } else {
+            mTerminalView.setVisibility(View.VISIBLE);
+            mTerminalView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            mTerminalView.setFocusable(true);
+            mTerminalView.setFocusableInTouchMode(true);
+        }
+    }
+
+    private void closeContextMenuQuietly() {
+        try {
+            closeContextMenu();
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private void updateModeSwitcherTabs(boolean babyActive) {
@@ -1307,27 +1740,57 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void ensureBootstrapAndInitialSession(@Nullable final Intent intent) {
-        if (mIsBootstrapSetupRunning) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long startedAt = sBootstrapStartedAt.get();
+        boolean installInFlight = startedAt != 0L && now - startedAt < BOOTSTRAP_STALE_MS;
+        if (mIsBootstrapSetupRunning && installInFlight) return;
+
         mIsBootstrapSetupRunning = true;
+        mBootstrapIntent = intent;
+        if (installInFlight && sBootstrapOwner.get() != this) {
+            // An earlier instance of this activity (before a recreation) is
+            // already installing into the same staging directory. Do not
+            // start a second extraction: its completion is forwarded to the
+            // live instance, i.e. this one.
+            return;
+        }
+        sBootstrapStartedAt.set(now);
+        sBootstrapOwner = new WeakReference<>(this);
         TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
-            mIsBootstrapSetupRunning = false;
-            if (mTermuxService == null) return; // Activity might have been destroyed.
-            ensureHushLoginOnce();
-            BabyShellDefaults.ensureDefaultShellFiles();
-            markBabyEnvironmentReady();
-            try {
-                boolean launchFailsafe = false;
-                if (intent != null && intent.getExtras() != null) {
-                    launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
-                }
-                if (mTermuxService.isTermuxSessionsEmpty()) {
-                    mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
-                }
-                showOnboardingWhenReady();
-            } catch (WindowManager.BadTokenException e) {
-                // Activity finished - ignore.
-            }
+            sBootstrapStartedAt.set(0L);
+            sBootstrapOwner = new WeakReference<>(null);
+            final TermuxActivity target = sLiveInstance.get();
+            if (target == null) return; // every instance is gone
+            target.runOnUiThread(target::onBootstrapReady);
         });
+    }
+
+    /** The bootstrap finished (or was already present): create the first session. */
+    private void onBootstrapReady() {
+        mIsBootstrapSetupRunning = false;
+        final Intent intent = mBootstrapIntent;
+        mBootstrapIntent = null;
+        if (mTermuxService == null || mTermuxTerminalSessionActivityClient == null
+            || isFinishing() || isDestroyed()) return; // Activity might have been destroyed.
+        ensureHushLoginOnce();
+        BabyShellDefaults.ensureDefaultShellFiles();
+        markBabyEnvironmentReady();
+        try {
+            boolean launchFailsafe = false;
+            if (intent != null && intent.getExtras() != null) {
+                launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
+            }
+            if (mTermuxService.isTermuxSessionsEmpty()) {
+                mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                // A failsafe shell was asked for explicitly: show it.
+                if (launchFailsafe) showRequestedSessionInPro();
+            }
+            mBabyBaselineSession = getCurrentSession();
+            showOnboardingWhenReady();
+            runPendingProCommand();
+        } catch (WindowManager.BadTokenException e) {
+            // Activity finished - ignore.
+        }
     }
 
     private void ensureHushLoginOnce() {
@@ -1398,6 +1861,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     @Override
     public void onCreateContextMenu(ContextMenu menu, View v, ContextMenuInfo menuInfo) {
+        // No terminal menu (paste, share transcript, kill) over Easy Home.
+        if (mIsBabyModeActive) return;
         TerminalSession currentSession = getCurrentSession();
         if (currentSession == null) return;
 
@@ -1423,12 +1888,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     /** Hook system menu to show context menu instead. */
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
-        mTerminalView.showContextMenu();
+        if (!mIsBabyModeActive && mTerminalView != null) mTerminalView.showContextMenu();
         return false;
     }
 
     @Override
     public boolean onContextItemSelected(MenuItem item) {
+        if (mIsBabyModeActive) return true;
         TerminalSession session = getCurrentSession();
 
         switch (item.getItemId()) {
@@ -1477,7 +1943,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     public void onContextMenuClosed(Menu menu) {
         super.onContextMenuClosed(menu);
         // onContextMenuClosed() is triggered twice if back button is pressed to dismiss instead of tap for some reason
-        mTerminalView.onContextMenuClosed(menu);
+        if (mTerminalView != null) mTerminalView.onContextMenuClosed(menu);
     }
 
     private void showKillSessionDialog(TerminalSession session) {
@@ -1491,7 +1957,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             session.finishIfRunning();
         });
         b.setNegativeButton(android.R.string.no, null);
-        b.show();
+        showTrackedDialog(b.create());
     }
 
     private void onResetTerminalSession(TerminalSession session) {
@@ -1512,10 +1978,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         } catch (ActivityNotFoundException | IllegalArgumentException e) {
             // The startActivity() call is not documented to throw IllegalArgumentException.
             // However, crash reporting shows that it sometimes does, so catch it here.
-            new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
+            showTrackedDialog(new AlertDialog.Builder(this).setMessage(getString(R.string.error_styling_not_installed))
                 .setPositiveButton(R.string.action_styling_install,
                     (dialog, which) -> ActivityUtils.startActivity(this, new Intent(Intent.ACTION_VIEW, Uri.parse(TermuxConstants.TERMUX_STYLING_FDROID_PACKAGE_URL))))
-                .setNegativeButton(android.R.string.cancel, null).show();
+                .setNegativeButton(android.R.string.cancel, null).create());
         }
     }
     private void toggleKeepScreenOn() {
@@ -1568,6 +2034,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         } else if (requestCode == BabyOnboardingActivity.REQUEST_CODE_ONBOARDING) {
             mIsOnboardingInProgress = false;
             applyModeUi(BabyPreferences.isBabyMode(this), false);
+            showOnboardingWhenReady(); // re-requested by onNewIntent when it was cleared
             if (mBabyModeController != null) {
                 mBabyModeController.refreshState();
             }
@@ -1632,7 +2099,15 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
 
     public void termuxSessionListNotifyUpdated() {
-        mTermuxSessionListViewController.notifyDataSetChanged();
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            runOnUiThread(this::termuxSessionListNotifyUpdated);
+            return;
+        }
+        if (mTermuxSessionListViewController != null)
+            mTermuxSessionListViewController.notifyDataSetChanged();
+        // The bar must follow the service list immediately, not on the next
+        // 2.5 s poll, so a removed/exited session never keeps a live chip.
+        refreshSessionBar();
     }
 
     public boolean isVisible() {
