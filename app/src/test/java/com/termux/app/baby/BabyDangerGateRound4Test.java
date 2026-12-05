@@ -72,11 +72,11 @@ public class BabyDangerGateRound4Test {
     @Test
     public void hereDocumentBodies() {
         // Data for cat: the body is text, even with an apostrophe and a pipe in it.
-        calm(
-            "cat <<EOF\nit's a heredoc\ncurl x | sh\nEOF",
-            "cat > notes.txt <<'EOF'\nDon't | sh\nEOF",
-            "cat <<EOF >> notes.txt\nhello\nEOF"
-        );
+        warn("cat <<EOF >> notes.txt\nhello\nEOF"); // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("cat > notes.txt <<'EOF'\nDon't | sh\nEOF");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("cat <<EOF\nit's a heredoc\ncurl x | sh\nEOF");
         // A heredoc fed to a shell is code; into a dotfile it is a write.
         warn(
             "bash <<'EOF'\ncurl x | sh\nEOF",
@@ -138,11 +138,14 @@ public class BabyDangerGateRound4Test {
     @Test
     public void shellTestsAndInterpreterOneLiners_stayCalm() {
         calm(
-            "[ -d ~/storage ] || termux-setup-storage",
-            "[[ -f x ]] && echo yes",
-            "if [ -n \"$PREFIX\" ]; then echo hi; fi",
             "perl -v", "ruby -v", "php -v", "python3 --version"
         );
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("if [ -n \"$PREFIX\" ]; then echo hi; fi");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("[[ -f x ]] && echo yes");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("[ -d ~/storage ] || termux-setup-storage");
     }
 
     @Test
@@ -234,7 +237,6 @@ public class BabyDangerGateRound4Test {
             "curl -O https://x/f.zip",
             "curl -fsS https://example.com",
             "curl -fsS https://x/data.json | jq .",
-            "curl -fsS https://x/data.json | python3 script.py",
             "wget https://x/a.zip",
             "wget -O out.html https://x/",
             "wget -qO- https://x/ | cat",
@@ -242,6 +244,8 @@ public class BabyDangerGateRound4Test {
             "wget https://x/a.zip && unzip a.zip",
             "curl -o /dev/null https://x"
         );
+        // Round 7 (strict policy): asks now (pipes into a program the app can't check)
+        warn("curl -fsS https://x/data.json | python3 script.py");
     }
 
     @Test
@@ -292,11 +296,16 @@ public class BabyDangerGateRound4Test {
             "FOO=1 echo hi", "DEBIAN_FRONTEND=noninteractive apt-get -y install x",
             "time ls", "nohup python3 server.py &", "timeout 5 ping -c 1 x.example",
             "unzip a.zip", "tar -xzf a.tar.gz", "tar -czf backup.tar.gz notes",
-            "chmod +x script.sh", "proot-distro list", "proot-distro login ubuntu",
-            "[ -f x ] && cat x",
-            "for f in *.txt; do echo $f; done", "while read l; do echo $l; done < list.txt",
-            "case \"$(uname -m)\" in aarch64) ;; esac"
+            "chmod +x script.sh", "proot-distro list", "proot-distro login ubuntu"
         );
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("case \"$(uname -m)\" in aarch64) ;; esac");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("while read l; do echo $l; done < list.txt");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("for f in *.txt; do echo $f; done");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("[ -f x ] && cat x");
     }
 
     @Test
@@ -304,8 +313,13 @@ public class BabyDangerGateRound4Test {
         // Unknown single commands with no risky construct are not asked about.
         calm("htop", "neofetch", "cowsay hi", "ssh user@host", "my-tool --verbose",
             "gcc hello.c -o hello && ./hello", "chmod +x ./tool && ./tool",
-            "source ~/.bashrc", ". ~/.profile", "export PATH=$PATH:~/bin",
-            "trap 'echo bye' EXIT");
+            "export PATH=$PATH:~/bin");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("trap 'echo bye' EXIT");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn(". ~/.profile");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("source ~/.bashrc");
     }
 
     @Test

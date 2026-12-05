@@ -524,10 +524,10 @@ public class BabyDangerGateRound5Test {
         "mv old.txt new.txt", "cp a.txt ~/storage/downloads/", "ln -s a b", "chmod +x script.sh",
         "./script.sh", "bash script.sh", "curl https://example.com", "curl -O https://example.com/a.txt",
         "wget https://example.com/a.txt", "unzip a.zip", "tar -xzf a.tar.gz", "tar -czf backup.tgz notes",
-        "find . -name \"*.py\"", "source ~/.bashrc", "export PATH=$PATH:~/bin", "df -h", "du -sh *",
+        "find . -name \"*.py\"", /* Round 7: source asks, see the Round 7 table */ "export PATH=$PATH:~/bin", "df -h", "du -sh *",
         "whoami", "date", "uname -a", "termux-setup-storage", "history | grep pkg", "clear", "exit",
         "mkdir proj && cd proj", "git clone https://github.com/user/repo && cd repo",
-        "for f in *.txt; do echo $f; done", "ping -c 3 example.com", "ssh user@host", "gcc hello.c -o hello && ./hello",
+        /* Round 7: for loops ask, see the Round 7 table */ "ping -c 3 example.com", "ssh user@host", "gcc hello.c -o hello && ./hello",
         "sort a.txt | uniq -c | head", "wc -l notes.txt", "man ls", "which python3", "alias ll='ls -la'"
     };
 

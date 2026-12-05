@@ -108,7 +108,7 @@ public final class BabyInterruptedRunStore {
 
     /** Language package managers: slow to install, but they do not touch dpkg. */
     private static final java.util.Set<String> LANGUAGE_MANAGERS = new java.util.HashSet<>(
-        java.util.Arrays.asList("npm", "pnpm", "yarn", "pip", "pip3", "pipx"));
+        java.util.Arrays.asList("npm", "pnpm", "yarn", "pip", "pip3", "pipx", "bun", "bundle"));
     private static final java.util.Set<String> LANGUAGE_INSTALL_VERBS = new java.util.HashSet<>(
         java.util.Arrays.asList(
             "install", "i", "add", "ci", "update", "upgrade", "up", "uninstall", "remove", "rm",
@@ -123,11 +123,16 @@ public final class BabyInterruptedRunStore {
             "run", "run-script", "start", "restart", "dev", "serve", "build", "preview", "watch",
             "exec", "dlx", "x"));
     private static final java.util.Set<String> SCRIPT_RUNNERS = new java.util.HashSet<>(
-        java.util.Arrays.asList("npm", "pnpm", "yarn", "bun"));
+        java.util.Arrays.asList("npm", "pnpm", "yarn", "bun", "bundle"));
     /** Build tools that routinely take minutes. */
     private static final java.util.Set<String> BUILD_PROGRAMS = new java.util.HashSet<>(
         java.util.Arrays.asList("make", "gmake", "cmake", "ninja", "cargo", "gradle", "gradlew",
-            "mvn", "mvnw", "bazel", "meson"));
+            "mvn", "mvnw", "bazel", "meson",
+            // Round 7 (LOW-3): compilers can take minutes on a big file.
+            "gcc", "g++", "cc", "c++", "clang", "clang++", "rustc", "javac"));
+    /** Round 7 (LOW-3): interactive sessions that stay open until the user leaves. */
+    private static final java.util.Set<String> SESSION_PROGRAMS = new java.util.HashSet<>(
+        java.util.Arrays.asList("ssh", "mosh", "telnet", "sftp", "screen", "tmux"));
     /**
      * Round 6: programs that serve or build a project. Long-running when given one of these
      * verbs (or none, for the ones that start by themselves).
@@ -136,7 +141,10 @@ public final class BabyInterruptedRunStore {
         new java.util.HashMap<>();
     private static final java.util.Set<String> START_BY_THEMSELVES = new java.util.HashSet<>(
         java.util.Arrays.asList("uvicorn", "gunicorn", "hypercorn", "daphne", "waitress-serve",
-            "vite", "webpack", "parcel", "esbuild", "nodemon", "ts-node", "tsx", "livereload"));
+            "vite", "webpack", "parcel", "esbuild", "nodemon", "ts-node", "tsx", "livereload",
+            // Round 7 (LOW-3): static and dev servers.
+            "http-server", "live-server", "serve", "json-server", "browser-sync", "sirv",
+            "docker-compose"));
     static {
         LONG_PROGRAM_VERBS.put("flask", verbs("run"));
         LONG_PROGRAM_VERBS.put("go", verbs("build", "run", "test", "install", "get", "mod", "generate"));
@@ -152,6 +160,8 @@ public final class BabyInterruptedRunStore {
         LONG_PROGRAM_VERBS.put("rails", verbs("server", "s", "new", "db:migrate"));
         LONG_PROGRAM_VERBS.put("mkdocs", verbs("serve", "build"));
         LONG_PROGRAM_VERBS.put("php", verbs("-s"));
+        LONG_PROGRAM_VERBS.put("docker", verbs("compose", "build", "run", "pull", "up"));
+        LONG_PROGRAM_VERBS.put("podman", verbs("compose", "build", "run", "pull", "up"));
     }
 
     private static java.util.Set<String> verbs(String... words) {
@@ -269,12 +279,19 @@ public final class BabyInterruptedRunStore {
             return verb != null && SCRIPT_RUN_VERBS.contains(verb);
         }
         if (program.equals("npx")) return true;
+        if (SESSION_PROGRAMS.contains(program)) return true;
         if (BUILD_PROGRAMS.contains(program)) return true;
         if (START_BY_THEMSELVES.contains(program)) return true;
         java.util.Set<String> longVerbs = LONG_PROGRAM_VERBS.get(program);
         if (longVerbs != null) {
             if (program.equals("php")) {
-                for (String w : words) if (w.equals("-s")) return true;
+                for (int k = 1; k < words.length; k++) {
+                    if (words[k].equals("-s")) return true;
+                    // Round 7 (LOW-3): php artisan serve, php bin/console server:run
+                    if (words[k].equals("artisan") || words[k].endsWith("/console")) {
+                        return k + 1 < words.length && words[k + 1].contains("serve");
+                    }
+                }
                 return false;
             }
             String verb = firstVerb(words);

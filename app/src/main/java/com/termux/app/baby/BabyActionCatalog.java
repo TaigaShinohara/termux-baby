@@ -2884,6 +2884,26 @@ public final class BabyActionCatalog {
         int depth
     ) {
         if (depth > MAX_PAYLOAD_DEPTH) return "nested command";
+        // Round 7: the structural pre-check ("calm only if provably simple") is a second, wider
+        // net. It can only add a prompt, never remove one. A specific rule that fires keeps its
+        // own, more helpful label; the pre-check reason is used when nothing specific matched.
+        String precheck = BabyDangerPrecheck.assess(command);
+        // A very long line is asked about on the pre-check's word alone: the specific label is
+        // not worth the extra time (the pre-check is a single cheap pass).
+        if (precheck != null && command.length() > PRECHECK_ONLY_LENGTH) return precheck;
+        String specific = assessDangerRules(command, patterns, depth);
+        return specific != null ? specific : precheck;
+    }
+
+    /** Above this length a pre-check hit is returned without looking for a more specific label. */
+    private static final int PRECHECK_ONLY_LENGTH = 2000;
+
+    @Nullable
+    private static String assessDangerRules(
+        @NonNull String command,
+        @NonNull java.util.List<String> patterns,
+        int depth
+    ) {
         Lexed lx = lex(command);
         String cleanText = lx.text.toString();
         String deq = dequote(cleanText);
@@ -3409,7 +3429,7 @@ public final class BabyActionCatalog {
         java.util.regex.Pattern.compile(
             ".*\\.(py|pyw|js|mjs|cjs|ts|pl|pm|rb|php|lua|tcl|jl|r|sh|scm)$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
-    private static final java.util.regex.Pattern GIT_DANGEROUS_CONFIG_KEY =
+    static final java.util.regex.Pattern GIT_DANGEROUS_CONFIG_KEY =
         java.util.regex.Pattern.compile(
             "core\\.(sshcommand|pager|editor|fsmonitor|hookspath|askpass|gitproxy|"
                 + "alternaterefscommand)|sequence\\.editor|diff\\.external|credential\\..*helper"

