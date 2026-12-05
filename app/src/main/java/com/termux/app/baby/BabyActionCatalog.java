@@ -1914,7 +1914,9 @@ public final class BabyActionCatalog {
     }
 
     private static boolean isAssignment(@NonNull Word w) {
-        return !w.redirect && !w.quoted && ASSIGNMENT_WORD.matcher(w.value).matches();
+        // Round 7 (speed): an assignment has an = after a name; most words have none.
+        return !w.redirect && !w.quoted && w.value.indexOf('=') > 0
+            && ASSIGNMENT_WORD.matcher(w.value).matches();
     }
 
     private static boolean assignmentAllowed(@NonNull Word w) {
@@ -2937,24 +2939,38 @@ public final class BabyActionCatalog {
 
         java.util.List<String> tokens = normalizedTokens(unmask(cleanText));
         List<Segment> cleanSegments = segments(clean);
+        // Round 7 (speed): the token and segment texts are built once, not once per pattern, so a
+        // 20k-character line costs the same however long the word list is. A token matches a
+        // single-word pattern when it equals it or starts with it followed by a dot, which is the
+        // same as the pattern being one of the token's dot-delimited prefixes.
+        java.util.Set<String> tokenKeys = new java.util.HashSet<>();
+        for (String token : tokens) {
+            tokenKeys.add(token);
+            for (int dot = token.indexOf('.'); dot >= 0; dot = token.indexOf('.', dot + 1)) {
+                tokenKeys.add(token.substring(0, dot));
+            }
+        }
+        List<String> segmentTexts = null;
         for (String pattern : patterns) {
             String p = pattern.trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
             if (p.isEmpty()) continue;
             if (p.contains(" ")) {
-                for (Segment segment : cleanSegments) {
-                    StringBuilder text = new StringBuilder();
-                    for (String w : segment.words) {
-                        if (text.length() > 0) text.append(' ');
-                        text.append(baseName(w));
-                    }
-                    if (text.toString().contains(p)) return pattern;
-                }
-            } else {
-                for (String token : tokens) {
-                    if (token.equals(p) || token.startsWith(p + ".")) {
-                        return pattern;
+                if (segmentTexts == null) {
+                    segmentTexts = new ArrayList<>(cleanSegments.size());
+                    for (Segment segment : cleanSegments) {
+                        StringBuilder text = new StringBuilder();
+                        for (String w : segment.words) {
+                            if (text.length() > 0) text.append(' ');
+                            text.append(baseName(w));
+                        }
+                        segmentTexts.add(text.toString());
                     }
                 }
+                for (String text : segmentTexts) {
+                    if (text.contains(p)) return pattern;
+                }
+            } else if (tokenKeys.contains(p)) {
+                return pattern;
             }
         }
         String trapLabel = trapDanger(deq);
@@ -2978,7 +2994,8 @@ public final class BabyActionCatalog {
 
     /** True for a redirection operator word such as {@code 2>}, {@code >>file}, {@code <}. */
     private static boolean isRedirectWord(@NonNull String w) {
-        return REDIRECT_WORD.matcher(w).matches();
+        // Round 7 (speed): every redirection operator contains < or >.
+        return (w.indexOf('<') >= 0 || w.indexOf('>') >= 0) && REDIRECT_WORD.matcher(w).matches();
     }
 
     /** A redirection operator with no target attached ({@code >}, {@code 2>>}, {@code <}). */
@@ -3095,7 +3112,9 @@ public final class BabyActionCatalog {
     }
 
     private static boolean isInterpreter(@NonNull String cmd) {
-        return INTERPRETER.matcher(cmd).matches();
+        // Round 7 (speed): every interpreter name starts with one of these letters.
+        return !cmd.isEmpty() && "pndbltrjg".indexOf(cmd.charAt(0)) >= 0
+            && INTERPRETER.matcher(cmd).matches();
     }
 
     /** Commands the wrapper scan looks for among the words after a wrapper. */

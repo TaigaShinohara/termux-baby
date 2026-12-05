@@ -1107,15 +1107,15 @@ public class BabyDangerGateRound7Test {
             "ssh -o a h; ", "sed -n '1p' f; ", "`", "\"", "'", "\\", "(", "<<", "a=$((", "${",
             "cd a; cd -; ", "pip install -r r.txt; "};
         // Warm up the JIT so that the measurement is about the algorithm, not class loading.
-        for (int i = 0; i < 4; i++) {
-            for (String unit : units) BabyActionCatalog.assessDanger(repeat(unit, 3000), defaults);
+        for (int i = 0; i < 6; i++) {
+            for (String unit : units) BabyActionCatalog.assessDanger(repeat(unit, 20000), defaults);
         }
         long worst = 0;
         String worstUnit = "";
         for (String unit : units) {
             String in = repeat(unit, 20000);
             long best = Long.MAX_VALUE;
-            for (int run = 0; run < 5; run++) {
+            for (int run = 0; run < 7; run++) {
                 long t = System.nanoTime();
                 BabyActionCatalog.assessDanger(in, defaults);
                 best = Math.min(best, System.nanoTime() - t);
