@@ -1622,6 +1622,8 @@ public final class BabyActionCatalog {
                 }
             }
         }
+        String trapLabel = trapDanger(deq);
+        if (trapLabel != null) return trapLabel;
         return structuralDanger(command, deq, patterns, depth);
     }
 
@@ -1709,6 +1711,23 @@ public final class BabyActionCatalog {
         rest = SED_Y_COMMAND.matcher(rest).replaceAll(" ");
         rest = SED_ADDRESS.matcher(rest).replaceAll(" ");
         return SED_E_COMMAND.matcher(rest).find();
+    }
+
+    /**
+     * {@code trap} runs its first argument as shell code when the signal arrives, so a
+     * handler built from an expansion or substitution is asked about.
+     */
+    @Nullable
+    private static String trapDanger(@NonNull String deq) {
+        for (Segment segment : segments(deq)) {
+            List<String> w = segment.words;
+            int idx = effectiveCommandIndex(w, new int[1]);
+            if (idx < w.size() && baseName(w.get(idx)).equals("trap")
+                && trapHandlerIsDynamic(w.subList(idx + 1, w.size()))) {
+                return "trap handler";
+            }
+        }
+        return null;
     }
 
     /** True when the handler text given to {@code trap} holds an expansion or substitution. */
@@ -1908,8 +1927,6 @@ public final class BabyActionCatalog {
                 if (interpreter && dashC && RISKY_INTERPRETER_CODE.matcher(joinWords(args)).find()) {
                     return cmd + " code";
                 }
-                // trap runs its first argument as shell code when the signal arrives.
-                if (cmd.equals("trap") && trapHandlerIsDynamic(args)) return "trap";
                 if (AWKS.contains(cmd)
                     && AWK_RUNS_COMMANDS.matcher(unmask(joinWords(args))).find()) {
                     return cmd + " runs commands";
