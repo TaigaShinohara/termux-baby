@@ -1842,13 +1842,6 @@ public final class BabyActionCatalog {
                 // A whole-word $x as the command: fine for a literal value assigned in this
                 // line (x=ls; $x); anything built by substitution, read from input, looped
                 // over or never assigned here (an environment variable) is asked about.
-                String commandVar = ci == idx ? simpleExpansionName(commandWord) : null;
-                // "$subst" is the placeholder for a substitution, judged elsewhere.
-                if (commandVar != null && !commandVar.equals("subst") && (vars.dynamic.contains(commandVar)
-                    || (!vars.literal.contains(commandVar)
-                    && !CALM_COMMAND_VARIABLES.contains(commandVar)))) {
-                    return "command from variable";
-                }
                 if (cmd.equals("alias")) return "alias";
                 if (cmd.equals("termux-reset")) return "termux-reset";
                 boolean shellLike = isShellLike(cmd);
