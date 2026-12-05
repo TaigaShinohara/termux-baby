@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bootstrap repair: the system folder exists but has no working shell -->
+    <string name="baby_p4_repair_title">準備が途中で止まっているようです</string>
+    <string name="baby_p4_repair_body">基本の環境はありますが、シェルが見つからないため、コマンドを実行できません。更新が途中で中断したときや、保存容量がいっぱいになったときに起こることがあります。\n\n基本の環境を入れ直せます。ホームフォルダの中のファイルは変わりませんが、システムフォルダに入れたプログラムや設定（pkg で入れたものなど）は置き換わります。大切なものは先にバックアップしてください。\n\n入れ直すを選ぶまで、何も変わりません。</string>
+    <string name="baby_p4_repair_action">入れ直す…</string>
+    <string name="baby_p4_repair_keep">そのまま使う</string>
+    <string name="baby_p4_repair_confirm_title">基本の環境を置き換えますか？</string>
+    <string name="baby_p4_repair_confirm_body">pkg で入れたプログラムは削除され、最初から入れ直されます。ホームフォルダは変わりません。元に戻せないため、必要なものは先にバックアップしてください。</string>
+    <string name="baby_p4_repair_confirm_yes">置き換える</string>
+    <string name="baby_p4_repair_confirm_no">戻る</string>
+    <string name="baby_p4_bootstrap_no_space">保存容量が足りません。空きを作ってから、もう一度試してください。</string>
+
+    <!-- Onboarding replay opened from Settings while in Terminal mode -->
+    <string name="baby_p4_onboarding_done">完了</string>
+</resources>
