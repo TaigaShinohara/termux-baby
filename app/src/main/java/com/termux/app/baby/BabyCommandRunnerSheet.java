@@ -14,6 +14,7 @@ import android.widget.TextView;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.core.widget.ImageViewCompat;
 
@@ -64,6 +65,20 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
 
     @Nullable
     private RunConfirmation runConfirmation;
+
+    /** One guard per button: a double tap must not run, install or stop twice. */
+    private final BabySheetSupport.ClickGuard openProGuard = new BabySheetSupport.ClickGuard();
+    private final BabySheetSupport.ClickGuard typeMyselfGuard = new BabySheetSupport.ClickGuard();
+    private final BabySheetSupport.ClickGuard secondaryGuard = new BabySheetSupport.ClickGuard();
+    private final BabySheetSupport.ClickGuard primaryGuard = new BabySheetSupport.ClickGuard();
+    private final BabySheetSupport.ClickGuard recoveryGuard = new BabySheetSupport.ClickGuard();
+    /** The install confirmation currently showing; it dies with this sheet. */
+    @Nullable
+    private AlertDialog installConfirmDialog;
+    /** The last run this sheet started, to drop an identical start fired twice. */
+    @Nullable
+    private String lastStartKey;
+    private long lastStartAt;
 
     void setRunConfirmation(@NonNull RunConfirmation runConfirmation) {
         this.runConfirmation = runConfirmation;
@@ -168,6 +183,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
             graduationRow.setVisibility(View.GONE);
         } else {
             openProButton.setOnClickListener(v -> {
+                if (!openProGuard.tryAcquire()) return;
                 BabyRunSession current = session;
                 if (current == null) return;
                 confirmRun(current, () -> {
@@ -176,6 +192,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
                 });
             });
             typeMyselfButton.setOnClickListener(v -> {
+                if (!typeMyselfGuard.tryAcquire()) return;
                 BabyRunSession current = session;
                 // Typing practices the DISPLAY form (for the Python
                 // calculator that is the learnable print() form, not the
@@ -191,14 +208,16 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         }
 
         secondaryButton.setOnClickListener(v -> {
+            if (!secondaryGuard.tryAcquire()) return;
             BabyRunSession current = session;
-            if (current == null) return;
+            if (current == null || current.isRunning()) return;
             confirmRun(current, () -> startExecution(
                 current.title, current.iconResId, current.command, current.outputFormat,
                 current.timeoutSeconds, current.displayName, current.sourceId));
         });
 
         primaryButton.setOnClickListener(v -> {
+            if (!primaryGuard.tryAcquire()) return;
             BabyRunSession current = session;
             if (current != null && current.isRunning()) {
                 current.cancel();
@@ -221,6 +240,17 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         @Nullable String actionDisplayName,
         @Nullable String sourceId
     ) {
+        // The same run asked for twice inside a moment (a double tap that got
+        // past a button guard) starts once.
+        String startKey = title + "\n" + command + "\n" + sourceId;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (startKey.equals(lastStartKey)
+            && now - lastStartAt < BabySheetSupport.CLICK_GUARD_MS
+            && session != null && session.isRunning()) {
+            return;
+        }
+        lastStartKey = startKey;
+        lastStartAt = now;
         // No safety block here: dangerous commands are confirmed by the
         // controller's danger gate before this sheet opens (and again by
         // the confirmation on sheet-internal re-runs), never silently
@@ -257,7 +287,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         for (BabyAction.TokenNote note : notes) {
             com.google.android.material.chip.Chip chip =
                 new com.google.android.material.chip.Chip(ctx);
-            chip.setText(note.token);
+            chip.setText(BabyActionCatalog.localizePlaceholders(ctx, note.token));
             chip.setCheckable(true);
             chip.setChipMinHeight(44 * density);
             chip.setEnsureMinTouchTargetSize(true);
@@ -308,7 +338,8 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
 
         actionIconView.setImageResource(newSession.iconResId);
         titleView.setText(newSession.title);
-        commandTextView.setText(newSession.displayCommand);
+        commandTextView.setText(
+            BabyActionCatalog.localizePlaceholders(getContext(), newSession.displayCommand));
         rawOutputTextView.setText(newSession.getOutputText());
         setRawExpanded(false);
         resetSummaryChrome();
@@ -370,14 +401,9 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
 
         recoveryButton.setVisibility(View.VISIBLE);
         recoveryButton.setText(R.string.baby_runner_install_now);
-        recoveryButton.setOnClickListener(v -> startExecution(
+        recoveryButton.setOnClickListener(v -> confirmAndInstall(
             displayToolName,
-            R.drawable.ic_baby_install,
-            BabyActionCatalog.buildPackageInstallCommand(packageName),
-            BabyAction.OutputFormat.INSTALL,
-            BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS,
-            displayToolName,
-            "install:" + packageName
+            packageName
         ));
 
         secondaryButton.setVisibility(View.GONE);
@@ -414,6 +440,41 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
     }
 
     private void renderResult(@NonNull BabyCommandExecutor.ExecutionResult result) {
+        try {
+            renderResultUnsafe(result);
+        } catch (RuntimeException e) {
+            // A result the formatter cannot read must never crash the sheet or
+            // leave it spinning: show a plain failure with whatever output exists.
+            renderResultFallback(result);
+        }
+    }
+
+    private void renderResultFallback(@NonNull BabyCommandExecutor.ExecutionResult result) {
+        progressView.setVisibility(View.GONE);
+        statusIconView.setVisibility(View.VISIBLE);
+        statusIconView.setImageResource(R.drawable.ic_baby_error);
+        int tint = ContextCompat.getColor(getContext(), R.color.baby_error);
+        ImageViewCompat.setImageTintList(statusIconView, ColorStateList.valueOf(tint));
+        statusHeadlineView.setText(R.string.baby_runner_error_title);
+        statusHeadlineView.setTextColor(tint);
+        summaryTextView.setVisibility(View.VISIBLE);
+        summaryTextView.setText(R.string.baby_error_generic);
+        String raw;
+        try {
+            raw = BabyOutputFormatter.stripAnsi(result.getCombinedOutput()).trim();
+        } catch (RuntimeException ignored) {
+            raw = "";
+        }
+        if (raw.isEmpty()) rawOutputTextView.setText(R.string.baby_runner_empty_output);
+        else rawOutputTextView.setText(raw);
+        setRawExpanded(true);
+        recoveryButton.setVisibility(View.GONE);
+        secondaryButton.setVisibility(session != null ? View.VISIBLE : View.GONE);
+        primaryButton.setText(R.string.baby_runner_close);
+        updateGraduationRow(true);
+    }
+
+    private void renderResultUnsafe(@NonNull BabyCommandExecutor.ExecutionResult result) {
         BabyRunSession current = session;
         if (current != null) {
             // The user is looking at the finished result right now, so the
@@ -522,15 +583,7 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
             final String pkg = error.suggestedPackage;
             recoveryButton.setVisibility(View.VISIBLE);
             recoveryButton.setText(R.string.baby_runner_install_now);
-            recoveryButton.setOnClickListener(v -> startExecution(
-                pkg,
-                R.drawable.ic_baby_install,
-                BabyActionCatalog.buildPackageInstallCommand(pkg),
-                BabyAction.OutputFormat.INSTALL,
-                BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS,
-                pkg,
-                "install:" + pkg
-            ));
+            recoveryButton.setOnClickListener(v -> confirmAndInstall(pkg, pkg));
         } else {
             recoveryButton.setVisibility(View.GONE);
         }
@@ -540,6 +593,59 @@ public final class BabyCommandRunnerSheet extends BottomSheetDialog {
         secondaryButton.setVisibility(session != null ? View.VISIBLE : View.GONE);
         primaryButton.setText(R.string.baby_runner_close);
         updateGraduationRow(true);
+    }
+
+    /**
+     * Installing downloads data and can take minutes, so the one-tap
+     * "Install now" asks first, exactly like the Tool Installer does.
+     */
+    private void confirmAndInstall(@NonNull String displayName, @NonNull String packageName) {
+        if (!recoveryGuard.tryAcquire()) return;
+        final String command;
+        try {
+            command = BabyActionCatalog.buildPackageInstallCommand(packageName);
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        if (installConfirmDialog != null && installConfirmDialog.isShowing()) return;
+        Context ctx = getContext();
+        AlertDialog dialog = new AlertDialog.Builder(ctx)
+            .setTitle(ctx.getString(R.string.baby_install_confirm_title, displayName))
+            .setMessage(R.string.baby_install_confirm_message)
+            .setNegativeButton(R.string.baby_install_confirm_cancel, null)
+            .setPositiveButton(R.string.baby_runner_install_now, (d, which) -> {
+                if (!isShowing()) return;
+                startExecution(
+                    displayName,
+                    R.drawable.ic_baby_install,
+                    command,
+                    BabyAction.OutputFormat.INSTALL,
+                    BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS,
+                    displayName,
+                    "install:" + packageName
+                );
+            })
+            .create();
+        dialog.setOnDismissListener(d -> {
+            if (installConfirmDialog == d) installConfirmDialog = null;
+        });
+        installConfirmDialog = dialog;
+        dialog.show();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        BabySheetSupport.expand(this);
+    }
+
+    @Override
+    public void dismiss() {
+        if (installConfirmDialog != null && installConfirmDialog.isShowing()) {
+            installConfirmDialog.dismiss();
+        }
+        installConfirmDialog = null;
+        super.dismiss();
     }
 
     private void detachSession() {
