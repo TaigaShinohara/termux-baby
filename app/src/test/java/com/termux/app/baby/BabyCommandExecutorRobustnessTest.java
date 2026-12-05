@@ -350,9 +350,9 @@ public class BabyCommandExecutorRobustnessTest {
             + "E: Unable to fetch some archives\n";
         BabyOutputFormatter.ParsedSummary summary = BabyOutputFormatter.parse(
             BabyAction.OutputFormat.INSTALL, "", stderr, 100);
-        assertNotNull(summary.preview);
-        assertFalse(summary.preview, summary.preview.contains("WARNING"));
-        assertTrue(summary.preview, summary.preview.contains("Unable to fetch some archives"));
+        assertNotNull(summary.previewText);
+        assertFalse(summary.previewText, summary.previewText.contains("WARNING"));
+        assertTrue(summary.previewText, summary.previewText.contains("Unable to fetch some archives"));
     }
 
     // ---- interrupted-run marker ------------------------------------------------
