@@ -795,7 +795,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
      * whitespace (including U+3000, which {@code String.trim()} keeps) or only
      * invisible characters. The calculator additionally folds full-width forms.
      */
-    static boolean isBlankInput(@NonNull BabyAction action, @Nullable String raw) {
+    public static boolean isBlankInput(@NonNull BabyAction action, @Nullable String raw) {
         if (raw == null) return true;
         if (BabyActionCatalog.isPythonCalculator(action)
             && BabyActionCatalog.normalizeCalcExpression(raw).isEmpty()) {
@@ -804,7 +804,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         return isBlankText(raw);
     }
 
-    static boolean isBlankText(@Nullable String raw) {
+    public static boolean isBlankText(@Nullable String raw) {
         if (raw == null) return true;
         for (int i = 0; i < raw.length(); ) {
             int cp = raw.codePointAt(i);
@@ -1626,7 +1626,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         repairBanner.setVisibility(View.VISIBLE);
     }
 
-    static int repairBannerTextRes(@NonNull BabyInterruptedRunStore.Reason reason) {
+    public static int repairBannerTextRes(@NonNull BabyInterruptedRunStore.Reason reason) {
         switch (reason) {
             case CANCELLED:
                 return R.string.baby_p1_repair_banner_cancelled;
