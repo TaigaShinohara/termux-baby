@@ -382,7 +382,7 @@ public class BabyCommandExecutorRobustnessTest {
         assertNull("plain failure must not offer repair", BabyInterruptedRunStore.getPendingRepair(context));
 
         BabyRunSession stopped = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 30; }; pkg"),
+            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 30; }; pkg install"),
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         BabyInterruptedRunStore.begin(context, stopped);
         stopped.start(executor);
@@ -396,7 +396,7 @@ public class BabyCommandExecutorRobustnessTest {
 
         // A later successful package run clears it.
         BabyRunSession ok = registry.create(
-            "Install", R.drawable.ic_baby_sparkle, "pkg() { :; }; pkg",
+            "Install", R.drawable.ic_baby_sparkle, "pkg() { :; }; pkg install",
             BabyAction.OutputFormat.INSTALL, 60, null, "install_python");
         ok.start(executor);
         waitForState(ok, BabyRunSession.State.SUCCESS);
@@ -416,7 +416,10 @@ public class BabyCommandExecutorRobustnessTest {
     @Test
     public void packageCommandDetection() {
         assertTrue(BabyInterruptedRunStore.isPackageCommand("pkg install -y git"));
-        assertTrue(BabyInterruptedRunStore.isPackageCommand("npm install -g foo"));
+        // Round 4: npm / pip / yarn do not touch the dpkg database. They are long-running
+        // (long timeout) but not "package commands" (no stop warning, no Repair).
+        assertFalse(BabyInterruptedRunStore.isPackageCommand("npm install -g foo"));
+        assertTrue(BabyInterruptedRunStore.isLongRunningCommand("npm install -g foo"));
         assertTrue(BabyInterruptedRunStore.isPackageCommand("cd x && apt-get -y upgrade"));
         assertFalse(BabyInterruptedRunStore.isPackageCommand("ls -la"));
         assertFalse(BabyInterruptedRunStore.isPackageCommand("echo mypkgname"));
@@ -429,7 +432,8 @@ public class BabyCommandExecutorRobustnessTest {
         assertTrue(BabyInterruptedRunStore.isPackageCommand("FOO=1 apt-get -y install x"));
         assertTrue(BabyInterruptedRunStore.isPackageCommand("yes | pkg install -y x"));
         assertTrue(BabyInterruptedRunStore.isPackageCommand("\"$PREFIX/bin/pkg\" install x"));
-        assertTrue(BabyInterruptedRunStore.isPackageCommand("python3 -m pip install x"));
+        assertFalse(BabyInterruptedRunStore.isPackageCommand("python3 -m pip install x"));
+        assertTrue(BabyInterruptedRunStore.isLongRunningCommand("python3 -m pip install x"));
         assertTrue(BabyInterruptedRunStore.isPackageCommand(
             "command -v node >/dev/null 2>&1 || pkg install -y nodejs-lts"));
         assertTrue(BabyInterruptedRunStore.isPackageCommand(BabyInterruptedRunStore.REPAIR_COMMAND));

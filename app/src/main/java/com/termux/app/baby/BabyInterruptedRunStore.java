@@ -75,11 +75,36 @@ public final class BabyInterruptedRunStore {
     private static final String K_REPAIR_SOURCE = "repair_source";
     private static final String K_REPAIR_AT = "repair_at";
 
-    /** Programs that touch the package database (matched as the command word). */
-    private static final java.util.Set<String> PACKAGE_PROGRAMS = new java.util.HashSet<>(
+    /** Programs that manage the Termux package database (matched as the command word). */
+    private static final java.util.Set<String> DPKG_MANAGERS = new java.util.HashSet<>(
+        java.util.Arrays.asList("pkg", "apt", "apt-get", "aptitude"));
+
+    /** {@code pkg}/{@code apt} verbs that change installed packages (and can leave dpkg half-done). */
+    private static final java.util.Set<String> DPKG_VERBS = new java.util.HashSet<>(
         java.util.Arrays.asList(
-            "pkg", "apt", "apt-get", "aptitude", "dpkg", "npm", "npx", "pnpm", "yarn",
-            "pip", "pip3", "pipx", "proot-distro", "termux-change-repo"));
+            "install", "reinstall", "upgrade", "update", "remove", "purge", "autoremove",
+            "full-upgrade", "dist-upgrade", "add", "uninstall", "rem", "del", "rm", "autopurge",
+            "auto-remove", "safe-upgrade"));
+
+    /** {@code dpkg} options that install, configure or remove packages. */
+    private static final java.util.Set<String> DPKG_OPTIONS = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "-i", "--install", "--configure", "-r", "--remove", "-p", "--purge", "-P",
+            "--unpack", "--triggers-only"));
+
+    /** {@code proot-distro} verbs that change an installed distribution. */
+    private static final java.util.Set<String> PROOT_VERBS = new java.util.HashSet<>(
+        java.util.Arrays.asList("install", "remove", "reset", "restore", "rename", "backup"));
+
+    /** Language package managers: slow to install, but they do not touch dpkg. */
+    private static final java.util.Set<String> LANGUAGE_MANAGERS = new java.util.HashSet<>(
+        java.util.Arrays.asList("npm", "pnpm", "yarn", "pip", "pip3", "pipx"));
+    private static final java.util.Set<String> LANGUAGE_INSTALL_VERBS = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "install", "i", "add", "ci", "update", "upgrade", "up", "uninstall", "remove", "rm",
+            "un", "rebuild", "dedupe", "download", "wheel", "link"));
+    private static final java.util.Set<String> SHELL_PROGRAMS = new java.util.HashSet<>(
+        java.util.Arrays.asList("sh", "bash", "zsh", "dash", "ash", "ksh"));
 
     /** Words that may precede the real command in a segment. */
     private static final java.util.Set<String> COMMAND_PREFIXES = new java.util.HashSet<>(
@@ -95,15 +120,80 @@ public final class BabyInterruptedRunStore {
     }
 
     /**
-     * True for commands that can leave the package database half-done when
-     * killed (package managers and the installers built on them). The program
-     * must be in COMMAND position (start of the command, or after
-     * {@code ; && || |} and an optional {@code sudo}/{@code env}/VAR=x
-     * prefix), so {@code cat apt.txt}, {@code ls ~/pkg} or {@code echo npm}
-     * are not package commands.
+     * True for commands that MODIFY packages and can therefore leave dpkg half-done when killed:
+     * {@code pkg}/{@code apt}/{@code apt-get} {@code install|reinstall|upgrade|update|remove|purge|
+     * autoremove|full-upgrade|dist-upgrade}, {@code dpkg -i|--configure|-r}, and
+     * {@code proot-distro install|remove|reset}. Read-only verbs ({@code list}, {@code show},
+     * {@code search}), {@code npm}/{@code pip}/{@code yarn} and dev servers are not package
+     * commands: stopping them cannot corrupt the package database, so they get neither the stop
+     * warning nor the Repair offer (see {@link #isLongRunningCommand} for their timeout).
+     *
+     * <p>The program must be in COMMAND position (start of the command, or after
+     * {@code ; && || |} and an optional {@code sudo}/{@code env}/VAR=x prefix), so
+     * {@code cat apt.txt}, {@code ls ~/pkg} or {@code echo npm} are not package commands.</p>
      */
     public static boolean isPackageCommand(@Nullable String command) {
         if (command == null) return false;
+        for (String[] words : commandsOf(command)) {
+            if (words == null) continue;
+            String program = programName(words[0]);
+            if (DPKG_MANAGERS.contains(program)) {
+                String verb = firstVerb(words);
+                if (verb != null && DPKG_VERBS.contains(verb)) return true;
+            } else if (program.equals("dpkg")) {
+                for (int i = 1; i < words.length; i++) {
+                    if (DPKG_OPTIONS.contains(words[i])) return true;
+                }
+            } else if (program.equals("proot-distro")) {
+                String verb = firstVerb(words);
+                if (verb != null && PROOT_VERBS.contains(verb)) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when the command is likely to run for minutes and deserves the long timeout: every
+     * package command, language package installs ({@code npm install}, {@code pip install},
+     * {@code yarn}), and anything that runs a script ({@code bash x.sh}, {@code ./install.sh},
+     * {@code curl ... | bash}) because such scripts usually install things. Being long-running
+     * does NOT make a command a package command: no stop warning, no Repair, unless the run's own
+     * output shows dpkg was interrupted.
+     */
+    public static boolean isLongRunningCommand(@Nullable String command) {
+        if (command == null) return false;
+        if (isPackageCommand(command)) return true;
+        for (String[] words : commandsOf(command)) {
+            if (words == null) continue;
+            String program = programName(words[0]);
+            if (LANGUAGE_MANAGERS.contains(program)) {
+                String verb = firstVerb(words);
+                // Bare `yarn` installs; `npm` / `pip` alone only print help.
+                if (verb == null ? program.equals("yarn") : LANGUAGE_INSTALL_VERBS.contains(verb)) {
+                    return true;
+                }
+            } else if (program.startsWith("python") && words.length > 3
+                && "-m".equals(words[1]) && ("pip".equals(words[2]) || "pip3".equals(words[2]))) {
+                String verb = firstVerb(java.util.Arrays.copyOfRange(words, 2, words.length));
+                if (verb != null && LANGUAGE_INSTALL_VERBS.contains(verb)) return true;
+            } else if (SHELL_PROGRAMS.contains(program)) {
+                return true; // bash x.sh, sh install.sh, ... | bash
+            } else if (words[0].startsWith("./") || words[0].startsWith("~/")
+                || program.endsWith(".sh")) {
+                return true; // ./install.sh
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The commands of a command line as word arrays (command word first), after dropping
+     * prefixes such as {@code sudo}, {@code env}, {@code VAR=x}. Segments that hold no command
+     * are null.
+     */
+    @NonNull
+    private static java.util.List<String[]> commandsOf(@NonNull String command) {
+        java.util.List<String[]> result = new java.util.ArrayList<>();
         for (String segment : SEGMENT_SPLIT.split(command.toLowerCase(Locale.US))) {
             String[] words = segment.trim().split("\\s+");
             int i = 0;
@@ -121,16 +211,24 @@ public final class BabyInterruptedRunStore {
                     break;
                 }
             }
-            if (i >= words.length) continue;
-            String program = programName(words[i]);
-            if (PACKAGE_PROGRAMS.contains(program)) return true;
-            if (program.startsWith("python") && i + 2 < words.length
-                && "-m".equals(words[i + 1])
-                && ("pip".equals(words[i + 2]) || "pip3".equals(words[i + 2]))) {
-                return true;
+            if (i >= words.length) {
+                result.add(null);
+            } else {
+                result.add(java.util.Arrays.copyOfRange(words, i, words.length));
             }
         }
-        return false;
+        return result;
+    }
+
+    /** The first word after the program that is not an option, or null. */
+    @Nullable
+    private static String firstVerb(@NonNull String[] words) {
+        for (int i = 1; i < words.length; i++) {
+            String w = words[i];
+            if (w.isEmpty() || w.startsWith("-")) continue;
+            return w.replaceAll("^[\"']+|[\"']+$", "");
+        }
+        return null;
     }
 
     /** {@code "$PREFIX/bin/pkg"} -> {@code pkg}. */

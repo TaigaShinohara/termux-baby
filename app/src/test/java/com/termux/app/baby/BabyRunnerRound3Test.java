@@ -115,7 +115,7 @@ public class BabyRunnerRound3Test {
     }
 
     /** A package manager in command position, then a busy loop. */
-    private static final String PKG_THEN_BUSY = "apt-get --version >/dev/null 2>&1; while :; do :; done";
+    private static final String PKG_THEN_BUSY = "apt-get --version install >/dev/null 2>&1; while :; do :; done";
 
     @Test
     public void isPackageRun_followsTheCommand_notOnlyTheFormat() {
