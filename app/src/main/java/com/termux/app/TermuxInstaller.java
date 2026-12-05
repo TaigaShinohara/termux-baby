@@ -764,7 +764,16 @@ final class TermuxInstaller {
 
     /** exists() that also reports a dangling symlink. */
     static boolean existsNoFollow(File file) {
-        return file.exists() || isSymlink(file);
+        if (file.exists()) return true;
+        // A dangling link is not "found" by exists() nor reliably by canonical
+        // paths, but its parent still lists it.
+        File parent = file.getAbsoluteFile().getParentFile();
+        String[] names = parent == null ? null : parent.list();
+        if (names == null) return false;
+        for (String name : names) {
+            if (name.equals(file.getName())) return true;
+        }
+        return false;
     }
 
     private static boolean isEmptyDirectory(File dir) {

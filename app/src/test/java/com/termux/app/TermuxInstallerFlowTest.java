@@ -92,6 +92,12 @@ public class TermuxInstallerFlowTest {
         };
     }
 
+    /** Dialog buttons deliver their listener through a Handler message: run the looper. */
+    private static void click(AlertDialog dialog, int which) {
+        dialog.getButton(which).performClick();
+        ShadowLooper.idleMainLooper();
+    }
+
     private static boolean anyDialogShowing() {
         for (Dialog dialog : ShadowDialog.getShownDialogs()) {
             if (dialog.isShowing()) return true;
@@ -154,12 +160,16 @@ public class TermuxInstallerFlowTest {
         assertEquals(0, secondDone.get());
 
         // "Abort" leaves the app; it does not leave a stuck "Getting ready…".
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        click(dialog, AlertDialog.BUTTON_NEGATIVE);
         assertTrue(second.get().isFinishing());
     }
 
     private static android.app.Activity dialogActivity(AlertDialog dialog) {
-        return dialog.getOwnerActivity();
+        android.content.Context context = dialog.getContext();
+        while (context instanceof android.content.ContextWrapper && !(context instanceof android.app.Activity)) {
+            context = ((android.content.ContextWrapper) context).getBaseContext();
+        }
+        return (android.app.Activity) context;
     }
 
     @Test
@@ -193,7 +203,7 @@ public class TermuxInstallerFlowTest {
         ShadowLooper.idleMainLooper();
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(dialog);
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); // Keep as is
+        click(dialog, AlertDialog.BUTTON_NEGATIVE); // Keep as is
 
         assertEquals("the app carries on with what is there", 1, done.get());
         assertEquals("no install, so the prefix was not touched", 0, workCalls.get());
@@ -208,17 +218,17 @@ public class TermuxInstallerFlowTest {
 
         TermuxInstaller.startUserRepair(host.get(), 0, false, 2, done::incrementAndGet, notStarted::incrementAndGet);
         AlertDialog explain = ShadowAlertDialog.getLatestAlertDialog();
-        explain.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); // Reinstall…
+        click(explain, AlertDialog.BUTTON_POSITIVE); // Reinstall…
 
         AlertDialog confirm = ShadowAlertDialog.getLatestAlertDialog();
         assertTrue("the second step warns about open terminal windows",
             messageOf(confirm).contains(host.get().getString(R.string.baby_p4_repair_sessions_warning)));
-        confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); // Go back
+        click(confirm, AlertDialog.BUTTON_NEGATIVE); // Go back
 
         AlertDialog again = ShadowAlertDialog.getLatestAlertDialog();
         assertEquals("going back shows the first explanation again",
             host.get().getString(R.string.baby_p4_repair_body), messageOf(again));
-        again.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); // Keep as is
+        click(again, AlertDialog.BUTTON_NEGATIVE); // Keep as is
 
         assertEquals(0, workCalls.get());
         assertEquals("keeping from the in-app entry resumes nothing", 0, done.get());
@@ -232,8 +242,8 @@ public class TermuxInstallerFlowTest {
         AtomicInteger done = new AtomicInteger();
 
         TermuxInstaller.startUserRepair(host.get(), 0, false, 0, done::incrementAndGet, () -> { });
-        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick(); // Replace
+        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE);
+        click(ShadowAlertDialog.getLatestAlertDialog(), AlertDialog.BUTTON_POSITIVE); // Replace
 
         awaitMain(() -> done.get() > 0);
         assertEquals(1, workCalls.get());
@@ -249,7 +259,7 @@ public class TermuxInstallerFlowTest {
         TermuxInstaller.startUserRepair(host.get(), 1, false, 0, () -> { }, notStarted::incrementAndGet);
         AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertEquals(host.get().getString(R.string.baby_p4_repair_blocked_tasks), messageOf(dialog));
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        click(dialog, AlertDialog.BUTTON_POSITIVE);
 
         assertEquals(1, notStarted.get());
         assertEquals(0, workCalls.get());
