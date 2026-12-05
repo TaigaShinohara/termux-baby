@@ -24,7 +24,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Safely executes beginner-friendly shell commands asynchronously using Termux's $PREFIX/bin/sh,
@@ -49,6 +48,8 @@ public final class BabyCommandExecutor {
     private static final int SIGINT = 2;
     private static final int SIGTERM = 15;
     private static final int SIGKILL = 9;
+    private static final java.util.concurrent.atomic.AtomicLong RUN_COUNTER =
+        new java.util.concurrent.atomic.AtomicLong();
     /** android.os.Process.sendSignal is a no-op stub on a plain JVM (unit tests). */
     private static final boolean ON_ANDROID_VM =
         "Dalvik".equals(System.getProperty("java.vm.name"));
@@ -140,6 +141,16 @@ public final class BabyCommandExecutor {
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private volatile Process process;
         private volatile File pidFile;
+        /** Root shell pid, cached as soon as it is known (the pid file may be deleted later). */
+        private volatile int rootPid = -1;
+
+        void cacheRootPid(int pid) {
+            if (pid > 1) this.rootPid = pid;
+        }
+
+        int getCachedRootPid() {
+            return rootPid;
+        }
 
         void attachPidFile(@Nullable File pidFile) {
             this.pidFile = pidFile;
@@ -163,8 +174,8 @@ public final class BabyCommandExecutor {
     // ---------------------------------------------------------------------
 
     /**
-     * Forceful teardown: SIGKILL the wrapper and every descendant. Prefer
-     * {@link #stopProcessTree}, which tries to let apt/dpkg finish cleanly.
+     * Forceful teardown: SIGKILL the wrapper and every process of the run.
+     * Prefer {@link #stopProcessTree}, which tries to let apt/dpkg finish cleanly.
      */
     static void destroyProcessTree(@NonNull Process process) {
         destroyProcessTree(process, null);
@@ -175,30 +186,34 @@ public final class BabyCommandExecutor {
      * user command. Used when the platform hides {@link Process}'s pid.
      */
     static void destroyProcessTree(@NonNull Process process, @Nullable File pidFile) {
+        destroyProcessTree(process, pidFile, new BabyProcessTree(null), -1);
+    }
+
+    /**
+     * @param tree every process already known for this run (survives the
+     * root shell dying, unlike a fresh scan of the root's children)
+     * @param knownRoot root pid cached at start, or -1
+     */
+    static void destroyProcessTree(
+        @NonNull Process process,
+        @Nullable File pidFile,
+        @NonNull BabyProcessTree tree,
+        int knownRoot
+    ) {
         try {
-            int pid = rootPid(process, pidFile);
-            if (pid > 1 && isProcessRunning(process)) {
-                // Several scan rounds: a child can fork a new process while
-                // the first sweep is running, and a single /proc snapshot
-                // would miss (and leave behind) that late descendant.
-                java.util.Set<Integer> killed = new java.util.HashSet<>();
-                for (int round = 0; round < 3; round++) {
-                    boolean foundNew = false;
-                    for (int descendant : collectDescendantPids(pid)) {
-                        if (killed.add(descendant)) {
-                            foundNew = true;
-                            signal(descendant, SIGKILL);
-                        }
-                    }
-                    if (!foundNew) break;
-                    try {
-                        Thread.sleep(30);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
+            int root = knownRoot > 1 ? knownRoot : rootPid(process, pidFile);
+            // Several rounds: a child can fork a new process while the first
+            // sweep is running. Note: no "root is still running" guard. The
+            // root is often already dead while its orphans are not.
+            for (int round = 0; round < 4; round++) {
+                tree.refresh(root, isProcessRunning(process), true);
+                if (tree.signalAlive(SIGKILL) == 0) break;
+                try {
+                    Thread.sleep(30);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
                 }
-                signal(pid, SIGKILL);
             }
         } catch (Throwable t) {
             logError("destroyProcessTree failed", t);
@@ -222,56 +237,54 @@ public final class BabyCommandExecutor {
         }
     }
 
+    static void stopProcessTree(@NonNull Process process, @Nullable File pidFile, long graceMs) {
+        stopProcessTree(process, pidFile, graceMs, new BabyProcessTree(null), -1);
+    }
+
     /**
-     * Graceful teardown: SIGINT (what Ctrl+C sends) to the wrapper and all
-     * descendants, then SIGTERM, then SIGKILL, waiting up to {@code graceMs}
-     * in total. apt and dpkg handle SIGINT/SIGTERM by finishing the current
+     * Graceful teardown: SIGINT (what Ctrl+C sends) to every process of the
+     * run, then SIGTERM, then SIGKILL, waiting up to {@code graceMs} in
+     * total. apt and dpkg handle SIGINT/SIGTERM by finishing the current
      * step, so a stopped install is far less likely to leave a half-configured
      * package or a held lock than an immediate SIGKILL.
+     *
+     * <p>Every phase signals the whole remembered set, not only the root's
+     * current children: a process that survived SIGINT and was re-parented
+     * when the root died still gets SIGTERM and SIGKILL.
      */
-    static void stopProcessTree(@NonNull Process process, @Nullable File pidFile, long graceMs) {
+    static void stopProcessTree(
+        @NonNull Process process,
+        @Nullable File pidFile,
+        long graceMs,
+        @NonNull BabyProcessTree tree,
+        int knownRoot
+    ) {
+        int root = -1;
         try {
-            if (graceMs > 0 && isProcessRunning(process)) {
-                int root = rootPid(process, pidFile);
-                if (root > 1) {
-                    java.util.List<Integer> signaled = signalTree(root, SIGINT);
-                    if (awaitGone(process, signaled, graceMs / 2)) return;
-                    signaled = signalTree(root, SIGTERM);
-                    if (awaitGone(process, signaled, graceMs / 2)) return;
-                }
+            root = knownRoot > 1 ? knownRoot : rootPid(process, pidFile);
+            tree.refresh(root, isProcessRunning(process), true);
+            if (graceMs > 0 && (isProcessRunning(process) || tree.anyAlive())) {
+                tree.signalAlive(SIGINT);
+                if (awaitGone(process, tree, root, graceMs / 2)) return;
+                tree.refresh(root, isProcessRunning(process), true);
+                tree.signalAlive(SIGTERM);
+                if (awaitGone(process, tree, root, graceMs / 2)) return;
             }
         } catch (Throwable t) {
             logError("stopProcessTree grace phase failed", t);
         }
-        destroyProcessTree(process, pidFile);
+        destroyProcessTree(process, pidFile, tree, root);
     }
 
-    /** Signals root plus every current descendant; returns all pids signaled. */
-    @NonNull
-    private static java.util.List<Integer> signalTree(int root, int signal) {
-        java.util.List<Integer> pids = new ArrayList<>(collectDescendantPids(root));
-        pids.add(root);
-        for (int pid : pids) {
-            signal(pid, signal);
-        }
-        return pids;
-    }
-
+    /** True once the root is reaped and no process of the run is alive. */
     private static boolean awaitGone(
-        @NonNull Process process, @NonNull java.util.List<Integer> pids, long waitMs
+        @NonNull Process process, @NonNull BabyProcessTree tree, int root, long waitMs
     ) {
         long deadline = System.currentTimeMillis() + Math.max(0, waitMs);
         while (true) {
-            boolean allGone = !isProcessRunning(process);
-            if (allGone) {
-                for (int pid : pids) {
-                    if (isPidAlive(pid)) {
-                        allGone = false;
-                        break;
-                    }
-                }
-            }
-            if (allGone) return true;
+            // Re-scan: a survivor may have forked a helper meanwhile.
+            tree.refresh(root, isProcessRunning(process), false);
+            if (!isProcessRunning(process) && !tree.anyAlive()) return true;
             if (System.currentTimeMillis() >= deadline) return false;
             try {
                 Thread.sleep(50);
@@ -358,8 +371,8 @@ public final class BabyCommandExecutor {
     }
 
     /** Sends one signal to one pid. Never throws. */
-    private static void signal(int pid, int signal) {
-        if (pid <= 1) return;
+    static void signal(int pid, int signal) {
+        if (pid <= 1 || pid == BabyProcessTree.selfPid()) return;
         try {
             android.os.Process.sendSignal(pid, signal);
         } catch (Throwable ignored) {
@@ -390,9 +403,51 @@ public final class BabyCommandExecutor {
     }
 
     @Nullable
-    private static File newPidFile(@NonNull File tmpDir) {
-        if (!tmpDir.isDirectory() && !tmpDir.mkdirs()) return null;
-        return new File(tmpDir, "baby-cmd-" + System.nanoTime() + ".pid");
+    private static File newPidFile(@NonNull File runDir) {
+        if (!runDir.isDirectory() && !runDir.mkdirs()) return null;
+        return new File(runDir, "baby-cmd-" + System.nanoTime() + ".pid");
+    }
+
+    /**
+     * Directory for the pid file and the generated apt config. NOT under
+     * $PREFIX/tmp: {@code TermuxService.onDestroy} (and the user) clear that
+     * directory while an asynchronous stop may still be running, which used to
+     * delete the pid file the teardown needs. The app cache dir is never
+     * cleared by Termux. Falls back to the tmp dir without an app context
+     * (plain JVM tests).
+     */
+    @NonNull
+    private File runStateDir(@NonNull File tmpDir) {
+        Context context = appContext;
+        if (context != null) {
+            try {
+                File cache = context.getCacheDir();
+                if (cache != null) {
+                    File dir = new File(cache, "baby-run");
+                    if (dir.isDirectory() || dir.mkdirs()) return dir;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return tmpDir;
+    }
+
+    /** Pid files of runs from a previous process (crash, swipe-away) are garbage. */
+    private static void deleteStalePidFiles(@NonNull File runDir) {
+        try {
+            File[] files = runDir.listFiles();
+            if (files == null) return;
+            long cutoff = System.currentTimeMillis() - 10 * 60 * 1000L;
+            for (File file : files) {
+                String name = file.getName();
+                if (name.startsWith("baby-cmd-") && name.endsWith(".pid")
+                    && file.lastModified() < cutoff) {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @NonNull
@@ -447,14 +502,62 @@ public final class BabyCommandExecutor {
     /**
      * Serializes executions: package operations (pkg/dpkg/npm) corrupt or
      * lock each other out when two trees run at once, so Baby runs execute
-     * strictly one at a time, in submission order. The gate is shared per
-     * prefix directory, so a second executor instance (for example the
-     * onboarding one) queues behind the app's runs instead of racing them.
+     * strictly one at a time, in SUBMISSION order (a ticket is taken in
+     * {@code executeAsync}, on the caller's thread, so thread-pool start order
+     * cannot reorder the queue). The gate is shared per prefix directory, so a
+     * second executor instance (for example the onboarding one) queues behind
+     * the app's runs instead of racing them.
      */
     private static final class Gate {
-        final ReentrantLock lock = new ReentrantLock(true);
+        private final Object monitor = new Object();
+        private long nextTicket = 0;
+        /** The ticket that may run now. */
+        private long serving = 0;
+        /** Tickets whose owner gave up (cancelled while queued) before their turn. */
+        private final java.util.Set<Long> abandoned = new java.util.HashSet<>();
         /** Runs submitted through executeAsync and not yet finished. */
         final AtomicInteger pending = new AtomicInteger();
+
+        long take() {
+            synchronized (monitor) {
+                return nextTicket++;
+            }
+        }
+
+        /**
+         * Waits for this ticket's turn. Returns false when the run was
+         * cancelled while waiting (the caller must still call {@link #done}).
+         */
+        boolean await(long ticket, @NonNull ExecutionHandle handle) throws InterruptedException {
+            synchronized (monitor) {
+                while (serving != ticket) {
+                    // Poll: a cancel pressed while queued behind a long run
+                    // must take effect promptly, not when the run ahead ends.
+                    if (handle.isCancelled()) return false;
+                    monitor.wait(100);
+                }
+                return true;
+            }
+        }
+
+        /** Gives the turn back (finished) or forgets the ticket (never ran). Idempotent per ticket. */
+        void done(long ticket) {
+            synchronized (monitor) {
+                if (ticket == serving) {
+                    serving++;
+                    while (abandoned.remove(serving)) serving++;
+                    monitor.notifyAll();
+                } else if (ticket > serving) {
+                    abandoned.add(ticket);
+                }
+            }
+        }
+
+        boolean busy() {
+            synchronized (monitor) {
+                return serving < nextTicket;
+            }
+        }
     }
 
     private static final ConcurrentHashMap<String, Gate> GATES = new ConcurrentHashMap<>();
@@ -516,7 +619,7 @@ public final class BabyCommandExecutor {
 
     /** True when a run submitted now would have to wait for another one. */
     public boolean isBusy() {
-        return gate.pending.get() > 0 || gate.lock.isLocked();
+        return gate.pending.get() > 0 || gate.busy();
     }
 
     /**
@@ -558,11 +661,12 @@ public final class BabyCommandExecutor {
         final int effectiveTimeout = timeoutSeconds > 0 ? timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
 
         gate.pending.incrementAndGet();
+        final long ticket = gate.take();
         try {
             executor.execute(() -> {
                 ExecutionResult result;
                 try {
-                    result = executeBlocking(command, effectiveTimeout, handle, callback);
+                    result = executeTicketed(command, effectiveTimeout, handle, callback, ticket);
                 } catch (Throwable t) {
                     logError("executeBlocking failed", t);
                     result = failedResult(command, t, 0, "", "");
@@ -575,6 +679,7 @@ public final class BabyCommandExecutor {
             // Executor shut down (or out of threads): never leave the caller
             // waiting for a completion that cannot come.
             gate.pending.decrementAndGet();
+            gate.done(ticket);
             logError("executeAsync rejected", rejected);
             deliverComplete(callback, failedResult(command, rejected, 0, "", ""));
         }
@@ -619,33 +724,38 @@ public final class BabyCommandExecutor {
         @NonNull ExecutionHandle handle,
         @Nullable Callback liveCallback
     ) {
+        return executeTicketed(command, timeoutSeconds, handle, liveCallback, gate.take());
+    }
+
+    /** Waits for {@code ticket}'s turn, runs, and always hands the turn back. */
+    @NonNull
+    private ExecutionResult executeTicketed(
+        @NonNull String command,
+        int timeoutSeconds,
+        @NonNull ExecutionHandle handle,
+        @Nullable Callback liveCallback,
+        long ticket
+    ) {
         long queueStartMs = System.currentTimeMillis();
         try {
-            // Poll for the lock instead of one interruptible wait: a cancel
-            // pressed while queued behind a long run (e.g. an install) must
-            // take effect promptly, not when the run ahead finishes.
-            while (!gate.lock.tryLock(100, TimeUnit.MILLISECONDS)) {
-                if (handle.isCancelled()) {
-                    return new ExecutionResult(
-                        command, 130, "", "", false, true, false,
-                        System.currentTimeMillis() - queueStartMs
-                    );
-                }
+            if (!gate.await(ticket, handle)) {
+                return new ExecutionResult(
+                    command, 130, "", "", false, true, false,
+                    System.currentTimeMillis() - queueStartMs
+                );
             }
+            return executeBlockingLocked(command, timeoutSeconds, handle, liveCallback);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new ExecutionResult(
                 command, 130, "", "", false, true, false,
                 System.currentTimeMillis() - queueStartMs
             );
-        }
-        try {
-            return executeBlockingLocked(command, timeoutSeconds, handle, liveCallback);
         } catch (Throwable t) {
             logError("executeBlockingLocked failed", t);
             return failedResult(command, t, System.currentTimeMillis() - queueStartMs, "", "");
         } finally {
-            gate.lock.unlock();
+            gate.done(ticket);
         }
     }
 
@@ -713,8 +823,12 @@ public final class BabyCommandExecutor {
             tmpDir.mkdirs();
         }
 
-        File pidFile = newPidFile(tmpDir);
+        File runDir = runStateDir(tmpDir);
+        deleteStalePidFiles(runDir);
+        File pidFile = newPidFile(runDir);
         handle.attachPidFile(pidFile);
+        final String runToken = Long.toString(System.nanoTime()) + "-" + RUN_COUNTER.incrementAndGet();
+        final BabyProcessTree tree = new BabyProcessTree(runToken);
         // "exec </dev/null": belt and braces with the closed stdin pipe, so
         // a prompt (dpkg conffile question, "Ok to proceed?") reads EOF
         // instead of blocking until the timeout.
@@ -731,7 +845,7 @@ public final class BabyCommandExecutor {
         if (homeDir.exists() && homeDir.isDirectory()) {
             pb.directory(homeDir);
         }
-        configureEnvironment(pb.environment(), binDir, tmpDir);
+        configureEnvironment(pb.environment(), binDir, tmpDir, runDir, runToken);
 
         BabyOutputBuffer stdoutBuffer = new BabyOutputBuffer();
         BabyOutputBuffer stderrBuffer = new BabyOutputBuffer();
@@ -741,6 +855,10 @@ public final class BabyCommandExecutor {
         try {
             process = pb.start();
             handle.attachProcess(process);
+            // Remember the root pid NOW: the pid file can vanish (tmp wipe)
+            // and a dead root cannot be looked up later.
+            handle.cacheRootPid(pidOf(process));
+            tree.refresh(handle.getCachedRootPid(), true, false);
             // No input will ever come: EOF for anything that reads stdin.
             closeQuietly(process.getOutputStream());
 
@@ -758,7 +876,7 @@ public final class BabyCommandExecutor {
             stdoutReader.start();
             stderrReader.start();
 
-            boolean finished = waitForProcess(process, timeoutSeconds, handle);
+            boolean finished = waitForProcess(process, timeoutSeconds, handle, tree, pidFile);
             if (!finished) {
                 // Cancelled or timed out: stop the whole tree gently (apt and
                 // dpkg get a chance to finish their step), then reap the
@@ -766,7 +884,7 @@ public final class BabyCommandExecutor {
                 boolean cancelled = handle.isCancelled();
                 long grace = BabyInterruptedRunStore.isPackageCommand(command)
                     ? STOP_GRACE_PACKAGE_MS : STOP_GRACE_OTHER_MS;
-                stopProcessTree(process, pidFile, grace);
+                stopProcessTree(process, pidFile, grace, tree, handle.getCachedRootPid());
                 joinReaders(process, stdoutReader, stderrReader);
                 return new ExecutionResult(
                     command,
@@ -797,7 +915,7 @@ public final class BabyCommandExecutor {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (process != null) {
-                destroyProcessTree(process, pidFile);
+                destroyProcessTree(process, pidFile, tree, handle.getCachedRootPid());
             }
             return new ExecutionResult(
                 command,
@@ -814,7 +932,7 @@ public final class BabyCommandExecutor {
             // LinkageError, OutOfMemoryError…: always a terminal result.
             logError("command execution failed", t);
             if (process != null) {
-                destroyProcessTree(process, pidFile);
+                destroyProcessTree(process, pidFile, tree, handle.getCachedRootPid());
             }
             return failedResult(
                 command, t, System.currentTimeMillis() - startMs,
@@ -836,7 +954,11 @@ public final class BabyCommandExecutor {
      * can never block an install.
      */
     private void configureEnvironment(
-        @NonNull Map<String, String> env, @NonNull File binDir, @NonNull File tmpDir
+        @NonNull Map<String, String> env,
+        @NonNull File binDir,
+        @NonNull File tmpDir,
+        @NonNull File runDir,
+        @NonNull String runToken
     ) {
         Context context = appContext;
         if (context != null) {
@@ -873,26 +995,44 @@ public final class BabyCommandExecutor {
         env.put("APT_LISTCHANGES_FRONTEND", "none");
         env.put("npm_config_yes", "true");
         env.put("npm_config_update_notifier", "false");
-        File aptConf = writeAptConfig(tmpDir);
+        // Inherited by every descendant: lets teardown find orphans that were
+        // re-parented away from the process tree (see BabyProcessTree).
+        env.put(BabyProcessTree.ENV_KEY, runToken);
+        File aptConf = writeAptConfig(runDir);
         if (aptConf != null) {
             env.put("APT_CONFIG", aptConf.getAbsolutePath());
         }
     }
 
     /**
+     * How long apt waits for the dpkg/apt lock before failing with
+     * "Could not get lock". A Pro-terminal {@code pkg} (which Baby cannot
+     * serialize) or a lingering process may hold it for a short while; waiting
+     * is far kinder than failing at once. apt 1.9.11+ (Termux ships 2.x).
+     */
+    static final int APT_LOCK_TIMEOUT_SECONDS = 120;
+
+    /** Content of the generated {@code APT_CONFIG} file. */
+    @NonNull
+    static String aptConfigContents() {
+        return "Dpkg::Options:: \"--force-confdef\";\n"
+            + "Dpkg::Options:: \"--force-confold\";\n"
+            + "DPkg::Lock::Timeout \"" + APT_LOCK_TIMEOUT_SECONDS + "\";\n";
+    }
+
+    /**
      * dpkg conffile policy: keep the user's modified config files and never
-     * ask. apt reads the APT_CONFIG file first and then its normal
-     * configuration, so this only adds the dpkg options.
+     * ask, and wait for the package lock instead of failing. apt reads the
+     * APT_CONFIG file first and then its normal configuration, so this only
+     * adds options. (A bare {@code dpkg} never reads it: the repair command
+     * passes the conffile flags explicitly.)
      */
     @Nullable
-    private static File writeAptConfig(@NonNull File tmpDir) {
-        if (!tmpDir.isDirectory()) return null;
-        File conf = new File(tmpDir, "baby-apt.conf");
+    private static File writeAptConfig(@NonNull File runDir) {
+        if (!runDir.isDirectory()) return null;
+        File conf = new File(runDir, "baby-apt.conf");
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(conf)) {
-            out.write((
-                "Dpkg::Options:: \"--force-confdef\";\n"
-                    + "Dpkg::Options:: \"--force-confold\";\n"
-            ).getBytes(StandardCharsets.UTF_8));
+            out.write(aptConfigContents().getBytes(StandardCharsets.UTF_8));
             return conf;
         } catch (Throwable t) {
             logError("could not write apt config", t);
@@ -1017,14 +1157,19 @@ public final class BabyCommandExecutor {
     }
 
     /**
-     * API 21-compatible waitFor with timeout and cancellation polling.
+     * API 21-compatible waitFor with timeout and cancellation polling. While
+     * the run is alive it also (about once a second) remembers the process
+     * tree, so processes that later get re-parented to init stay addressable.
      */
     private boolean waitForProcess(
         @NonNull Process process,
         int timeoutSeconds,
-        @NonNull ExecutionHandle handle
+        @NonNull ExecutionHandle handle,
+        @NonNull BabyProcessTree tree,
+        @Nullable File pidFile
     ) throws InterruptedException {
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        long nextSnapshotNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(300);
         while (true) {
             if (!isProcessRunning(process)) {
                 return true;
@@ -1032,8 +1177,21 @@ public final class BabyCommandExecutor {
             if (handle.isCancelled()) {
                 return false;
             }
-            if (System.nanoTime() >= deadlineNanos) {
+            long now = System.nanoTime();
+            if (now >= deadlineNanos) {
                 return false;
+            }
+            if (now >= nextSnapshotNanos) {
+                nextSnapshotNanos = now + TimeUnit.SECONDS.toNanos(1);
+                try {
+                    if (handle.getCachedRootPid() <= 1) {
+                        // The Process pid is hidden on some devices: pick it up
+                        // from the pid file once the shell has written it.
+                        handle.cacheRootPid(readPidFile(pidFile));
+                    }
+                    tree.refresh(handle.getCachedRootPid(), true, false);
+                } catch (Throwable ignored) {
+                }
             }
             Thread.sleep(50);
         }

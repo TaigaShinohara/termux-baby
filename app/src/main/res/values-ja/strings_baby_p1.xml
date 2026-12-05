@@ -2,7 +2,7 @@
 <resources>
     <!-- Error categories added by the execution-core hardening -->
     <string name="baby_p1_error_dpkg_interrupted">前のインストールが途中で止まったため、先にその続きを済ませる必要があります。「なおす」をタップしてから、もう一度試してください。</string>
-    <string name="baby_p1_error_lock_held">ほかのインストールがまだ動いています。少し待つか、ほかのターミナルを閉じてから、もう一度試してください。直らない場合はアプリを再起動してください。</string>
+    <string name="baby_p1_error_lock_held">ほかのインストールがまだ動いていて、約2分待っても終わりませんでした。終わるまで待つか、ほかのターミナルを閉じてから、もう一度試してください。直らない場合はアプリを再起動してください。</string>
     <string name="baby_p1_error_storage_full">スマホの空き容量が足りません。写真・ダウンロード・使っていないアプリなどを整理してから、もう一度試してください。</string>
     <string name="baby_p1_error_killed">Androidがこの作業を止めました（電池やメモリの節約のためです）。作業中はアプリを画面に出したままにして、もう一度試してください。</string>
     <string name="baby_p1_error_package_not_found">そのパッケージが見つかりませんでした。「pkg update」で一覧を更新してから、もう一度試してください。</string>
@@ -22,4 +22,13 @@
     <string name="baby_p1_repair_action">なおす</string>
     <string name="baby_p1_repair_dismiss">あとで</string>
     <string name="baby_p1_stop_install_warning">いま止めると、インストールが途中のままになることがあります。あとで「なおす」で直せます。</string>
+
+    <!-- Run status captions (session bar chips) and cancelled result -->
+    <string name="baby_p1_error_cancelled">この作業は止めました。</string>
+    <string name="baby_p1_status_queued">待機中</string>
+    <string name="baby_p1_status_running">実行中</string>
+    <string name="baby_p1_status_stopping">停止中…</string>
+    <string name="baby_p1_status_done">完了</string>
+    <string name="baby_p1_status_failed">失敗</string>
+    <string name="baby_p1_status_stopped">停止しました</string>
 </resources>
