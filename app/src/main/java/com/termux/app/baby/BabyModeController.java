@@ -499,18 +499,13 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         // 20 s leaves dpkg half-done (round-3 A HIGH-1). The output format stays
         // GENERIC so the user's output is visible; INSTALL would replace it with
         // "<name> is ready to use!" even for `pkg list-installed` (round-4 M-1).
-        final boolean pkg = isLongRunningCustomCommand(custom.command);
+        final boolean pkg = BabyInterruptedRunStore.isLongRunningCommand(custom.command);
         confirmCommand(custom.label, custom.command, true, () -> openRunnerSheet(
             custom.label, R.drawable.ic_baby_terminal, custom.command,
             BabyAction.OutputFormat.GENERIC,
             pkg ? BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS
                 : BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS,
             custom.label, custom.id));
-    }
-
-    // R4: switch to BabyInterruptedRunStore.isLongRunningCommand
-    private static boolean isLongRunningCustomCommand(@Nullable String command) {
-        return BabyInterruptedRunStore.isPackageCommand(command);
     }
 
     private void confirmCommand(String title, String command, boolean custom, Runnable onConfirmed) {
