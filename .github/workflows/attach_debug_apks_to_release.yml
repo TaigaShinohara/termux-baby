@@ -73,7 +73,7 @@ jobs:
           cache-read-only: true
 
       - name: Cache Robolectric runtime jars (~/.m2)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.m2/repository
           key: robolectric-m2-${{ hashFiles('app/build.gradle', 'app/src/test/**/*.java', 'app/src/test/**/*.kt') }}
