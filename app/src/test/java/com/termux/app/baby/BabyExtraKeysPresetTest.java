@@ -35,9 +35,9 @@ public class BabyExtraKeysPresetTest {
         assertEquals(7, matrix[1].length);
 
         // Plain control panel: one label per key, no popups anywhere.
-        // Row 1: ESC, TAB, CTRL, ALT, UP, -, /
+        // Row 1: ESC, TAB, SHIFT, CTRL, ALT, UP, /
         // Row 2: HOME, END, PGUP, LEFT, DOWN, RIGHT, PGDN (DOWN below UP = inverted-T)
-        String[] row1 = {"ESC", "TAB", "CTRL", "ALT", "UP", "-", "/"};
+        String[] row1 = {"ESC", "TAB", "SHIFT", "CTRL", "ALT", "UP", "/"};
         String[] row2 = {"HOME", "END", "PGUP", "LEFT", "DOWN", "RIGHT", "PGDN"};
         for (int col = 0; col < 7; col++) {
             assertKeyAndPopup(matrix[0][col], row1[col], null, null);
@@ -59,7 +59,7 @@ public class BabyExtraKeysPresetTest {
         assertEquals(6, matrix[0].length);
         assertEquals(6, matrix[1].length);
 
-        // Row 1: ESC, TAB, CTRL_C, PASTE, UP, -
+        // Row 1: ESC, TAB, CTRL_C, PASTE, UP, SHIFT
         assertEquals("ESC", matrix[0][0].getKey());
         assertEquals("TAB", matrix[0][1].getKey());
         assertEquals(TermuxTerminalExtraKeys.KEY_CTRL_C, matrix[0][2].getKey());
@@ -67,7 +67,7 @@ public class BabyExtraKeysPresetTest {
         assertEquals("PASTE", matrix[0][3].getKey());
         assertEquals("Paste", matrix[0][3].getDisplay());
         assertEquals("UP", matrix[0][4].getKey());
-        assertKeyAndPopup(matrix[0][5], "-", null, null);
+        assertEquals("SHIFT", matrix[0][5].getKey());
 
         // Row 2: CTRL, ALT, /, LEFT, DOWN, RIGHT
         assertEquals("CTRL", matrix[1][0].getKey());
@@ -100,6 +100,19 @@ public class BabyExtraKeysPresetTest {
         assertEquals(2, matrix.length);
         assertEquals(7, matrix[0].length);
         assertEquals(7, matrix[1].length);
+    }
+
+    @Test
+    public void classicPreset_isUnchangedAndUserLayoutsCanAddShift() throws Exception {
+        // Classic keeps the original Termux layout; users add SHIFT via termux.properties.
+        assertEquals(false, TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS.contains("SHIFT"));
+        ExtraKeysInfo info = new ExtraKeysInfo("[['ESC', 'SHIFT', 'TAB']]",
+            TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
+        assertEquals("SHIFT", info.getMatrix()[0][1].getKey());
+        // The "SHFT" alias also resolves to SHIFT.
+        ExtraKeysInfo alias = new ExtraKeysInfo("[['SHFT']]",
+            TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_STYLE, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
+        assertEquals("SHIFT", alias.getMatrix()[0][0].getKey());
     }
 
     @Test
