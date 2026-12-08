@@ -100,6 +100,16 @@
     <string name="notification_action_exit">Exit</string>
     <string name="notification_action_wake_lock">Acquire wakelock</string>
     <string name="notification_action_wake_unlock">Release wakelock</string>
+    <!-- Baby background status notifications -->
+    <string name="baby_bg_channel_idle">Termux (idle)</string>
+    <string name="baby_bg_channel_done">Task finished</string>
+    <string name="baby_bg_working_title">Working in the background</string>
+    <string name="baby_bg_working_one">Running: %1$s</string>
+    <string name="baby_bg_working_many">%1$d tasks running · %2$s</string>
+    <string name="baby_bg_done_title">Task finished</string>
+    <string name="baby_bg_failed_title">Task did not finish</string>
+    <string name="baby_bg_done_text">%1$s finished. Tap to see the result.</string>
+    <string name="baby_bg_failed_text">%1$s stopped with an error. Tap to see why.</string>
 
 
 

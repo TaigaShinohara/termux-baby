@@ -158,6 +158,14 @@
     <string name="baby_session_close_run_message">「%1$s」はまだ実行中です。止めて閉じます。</string>
     <string name="baby_session_close_button">閉じる</string>
     <string name="baby_session_bar_current">表示中</string>
+    <!-- Session load meter (how heavy each session is) -->
+    <string name="baby_load_idle">ほぼ止まっている</string>
+    <string name="baby_load_low">軽い</string>
+    <string name="baby_load_medium">ふつう</string>
+    <string name="baby_load_high">重い</string>
+    <string name="baby_load_percent">%1$d%%</string>
+    <string name="baby_load_a11y">処理の重さ: %1$s</string>
+    <string name="baby_load_detail">処理の重さ: %1$s（CPU %2$d%%・メモリ %3$s・プロセス %4$d個）</string>
 
     <string name="baby_tool_python_name">Python</string>
     <string name="baby_tool_python_desc">プログラミング学習や自動化に人気の言語</string>
@@ -217,6 +225,8 @@
     <string name="baby_danger_title">危険なコマンドです</string>
     <string name="baby_danger_message">「%1$s」は危険な言葉（%2$s）を含んでいます。間違えるとファイルが消えたり、元に戻せなくなったりします。本当に実行しますか？</string>
     <string name="baby_danger_run">それでも実行</string>
+    <string name="baby_pref_auto_session_name_ai_title">AIでセッション名をつける</string>
+    <string name="baby_pref_auto_session_name_ai_summary">オンにすると、最初のコマンドをもとに、導入済みのAI（Claude Code・Gemini CLI・OpenCode）がセッション名を考えます。パスワードやキーらしき文字は伏せてから渡します。AIが使えないときは、簡単な名前をつけます</string>
     <string name="baby_pref_danger_confirm_title">危険なコマンドを実行前に確認する</string>
     <string name="baby_pref_danger_confirm_summary">オンにすると、危険な言葉を含むコマンドは実行前に必ず確認します</string>
     <string name="baby_pref_danger_patterns_title">危険な言葉リスト</string>
@@ -309,6 +319,21 @@
     <string name="baby_onboarding_try_running">動かしています…</string>
     <string name="baby_onboarding_try_done">これが「コマンドを実行する」ということです。ホームでも同じ流れで進みます。</string>
     <string name="baby_onboarding_try_python_next">Python本体は、ホームの「ツールを入れる」から1タップで入ります。ここではまず、コマンドが動く感じを1回体験してみましょう。</string>
+    <string name="baby_keepalive_title">画面を消しても動かし続けますか？</string>
+    <string name="baby_keepalive_message">Claude Code などの長い作業は、画面が消えると止まることがあります。「スリープさせない」をオンにすると動き続けます（電池を多く使います。通知からいつでも解除できます）。あわせて「バックグラウンドでの動作」の許可を求められることがあります。</string>
+    <string name="baby_keepalive_enable">オンにする</string>
+    <string name="baby_keepalive_later">あとで</string>
+    <string name="baby_keepalive_failed">オンにできませんでした。</string>
+    <string name="baby_pref_agent_enter_newline_title">AIエージェント中はEnterで改行</string>
+    <string name="baby_pref_agent_enter_newline_summary">AIエージェント（Claude Code・Gemini・Antigravity）の実行中は、画面のEnterキーで改行します。長い文章を書きやすくなります。送信するときは SHIFT を押してから Enter を押します。</string>
+    <string name="baby_agent_enter_newline_hint">このEnterは改行になります。送信するには SHIFT を押してから Enter を押してください。</string>
+
+    <!-- エージェントに画像やファイルを添付 -->
+    <string name="baby_attach_cd">画像やファイルを添付</string>
+    <string name="baby_attach_no_session">先にターミナル（エージェントなど）を開いてね。</string>
+    <string name="baby_attach_failed">そのファイルは添付できなかったよ。</string>
+    <string name="baby_attach_too_large">ファイルが大きすぎるよ（20MBまで）。</string>
+    <string name="baby_attach_done">ファイルの場所を入力欄に入れたよ。</string>
 
     <!-- Settings: legal -->
     <string name="baby_pref_privacy_title">プライバシーポリシー</string>

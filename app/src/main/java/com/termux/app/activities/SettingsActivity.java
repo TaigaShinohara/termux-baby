@@ -121,6 +121,18 @@ public class SettingsActivity extends AppCompatActivity {
                 });
             }
 
+            SwitchPreferenceCompat agentEnterPref = findPreference("baby_agent_enter_newline");
+            if (agentEnterPref != null) {
+                agentEnterPref.setChecked(BabyPreferences.isAgentEnterNewline(context));
+                agentEnterPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (newValue instanceof Boolean) {
+                        BabyPreferences.setAgentEnterNewline(context, (Boolean) newValue);
+                        agentEnterPref.setChecked((Boolean) newValue);
+                    }
+                    return false;
+                });
+            }
+
             SwitchPreferenceCompat dangerConfirmPref = findPreference("baby_danger_confirm");
             if (dangerConfirmPref != null) {
                 dangerConfirmPref.setChecked(BabyPreferences.isDangerConfirmEnabled(context));
@@ -128,6 +140,18 @@ public class SettingsActivity extends AppCompatActivity {
                     if (newValue instanceof Boolean) {
                         BabyPreferences.setDangerConfirmEnabled(context, (Boolean) newValue);
                         dangerConfirmPref.setChecked((Boolean) newValue);
+                    }
+                    return false;
+                });
+            }
+
+            SwitchPreferenceCompat autoNameAiPref = findPreference("baby_auto_session_name_ai");
+            if (autoNameAiPref != null) {
+                autoNameAiPref.setChecked(BabyPreferences.isAutoSessionNameAiEnabled(context));
+                autoNameAiPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (newValue instanceof Boolean) {
+                        BabyPreferences.setAutoSessionNameAiEnabled(context, (Boolean) newValue);
+                        autoNameAiPref.setChecked((Boolean) newValue);
                     }
                     return false;
                 });

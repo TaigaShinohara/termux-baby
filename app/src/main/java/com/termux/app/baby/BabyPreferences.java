@@ -28,6 +28,7 @@ public final class BabyPreferences {
     /** DEFAULT mode: what the app starts in on a cold start (Settings). */
     private static final String KEY_DEFAULT_BABY_MODE = "default_baby_mode";
     private static final String KEY_ONBOARDING_COMPLETED = "onboarding_completed";
+    private static final String KEY_KEEP_ALIVE_OFFERED = "keep_alive_offered";
     private static final String KEY_ONBOARDING_GOAL = "onboarding_goal";
     private static final String KEY_FIRST_ACTION_COMPLETED = "first_action_completed";
     private static final String KEY_EXTRA_KEYS_PRESET = "extra_keys_preset";
@@ -39,7 +40,9 @@ public final class BabyPreferences {
     private static final String KEY_CUSTOM_COMMANDS_BACKUP_OLDER = "custom_commands_corrupt_backup_older";
     /** Last JSON that was written successfully, used when the live copy breaks. */
     private static final String KEY_CUSTOM_COMMANDS_LAST_GOOD = "custom_commands_last_good";
+    private static final String KEY_AGENT_ENTER_NEWLINE = "agent_enter_newline";
     private static final String KEY_DANGER_CONFIRM_ENABLED = "danger_confirm_enabled";
+    private static final String KEY_AUTO_SESSION_NAME_AI = "auto_session_name_ai";
     private static final String KEY_DANGER_PATTERNS = "danger_patterns";
     private static final String KEY_RUN_COUNT_PREFIX = "run_count_";
     private static final String KEY_LAST_RESULT_PREFIX = "last_result_";
@@ -119,6 +122,15 @@ public final class BabyPreferences {
             .putBoolean(KEY_DEFAULT_BABY_MODE, defaultMode)
             .putBoolean(KEY_BABY_MODE_ENABLED, defaultMode)
             .commit();
+    }
+
+    /** True once the "keep running with the screen off" offer was shown (it is asked once). */
+    public static boolean isKeepAliveOffered(@NonNull Context context) {
+        return getPrefs(context).getBoolean(KEY_KEEP_ALIVE_OFFERED, false);
+    }
+
+    public static void setKeepAliveOffered(@NonNull Context context, boolean offered) {
+        getPrefs(context).edit().putBoolean(KEY_KEEP_ALIVE_OFFERED, offered).apply();
     }
 
     /** Returns true if the user has completed or skipped first-run onboarding. */
@@ -514,8 +526,32 @@ public final class BabyPreferences {
     }
 
     /** Whether dangerous commands ask for confirmation before running. Defaults to on. */
+    /**
+     * While an agent CLI is running, soft-keyboard Enter inserts a newline (SHIFT + Enter sends).
+     * Default on; see {@link BabyAgentInput}.
+     */
+    public static boolean isAgentEnterNewline(@NonNull Context context) {
+        return getPrefs(context).getBoolean(KEY_AGENT_ENTER_NEWLINE, true);
+    }
+
+    public static void setAgentEnterNewline(@NonNull Context context, boolean enabled) {
+        getPrefs(context).edit().putBoolean(KEY_AGENT_ENTER_NEWLINE, enabled).commit();
+    }
+
     public static boolean isDangerConfirmEnabled(@NonNull Context context) {
         return getPrefs(context).getBoolean(KEY_DANGER_CONFIRM_ENABLED, true);
+    }
+
+    /**
+     * Whether an installed AI CLI may suggest a session name from the (secret-masked)
+     * first command. Defaults to on; the offline name is used either way.
+     */
+    public static boolean isAutoSessionNameAiEnabled(@NonNull Context context) {
+        return getPrefs(context).getBoolean(KEY_AUTO_SESSION_NAME_AI, true);
+    }
+
+    public static void setAutoSessionNameAiEnabled(@NonNull Context context, boolean enabled) {
+        getPrefs(context).edit().putBoolean(KEY_AUTO_SESSION_NAME_AI, enabled).commit();
     }
 
     public static void setDangerConfirmEnabled(@NonNull Context context, boolean enabled) {

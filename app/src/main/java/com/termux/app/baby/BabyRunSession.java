@@ -412,6 +412,15 @@ public final class BabyRunSession {
     }
 
     /**
+     * Pid of the run's root shell, or -1 while it is queued / not started /
+     * finished. Only for observing the run (the session bar's load meter).
+     */
+    public int getRootPid() {
+        BabyCommandExecutor.ExecutionHandle h = handle;
+        return h != null ? h.getCachedRootPid() : -1;
+    }
+
+    /**
      * Asks the run to stop. Returns immediately (safe on the main thread):
      * the session switches to STOPPING and the worker shuts the process tree
      * down gracefully. Calling it again is harmless.

@@ -32,6 +32,9 @@ public interface TerminalViewClient {
 
     boolean shouldEnforceCharBasedInput();
 
+    /** Whether touch scrolling direction is reversed from the natural (content follows finger) default. */
+    boolean isTerminalScrollReversed();
+
     boolean shouldUseCtrlSpaceWorkaround();
 
     boolean isTerminalViewSelected();

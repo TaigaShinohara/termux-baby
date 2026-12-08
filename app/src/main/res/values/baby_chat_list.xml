@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Chat list: get back to a past chat with an AI agent. -->
+    <string name="baby_chatlist_button_cd">Open chat list</string>
+    <string name="baby_chatlist_title">Chat list</string>
+    <string name="baby_chatlist_hint">Pick a way to get back to an earlier chat with %1$s. It opens in a new terminal tab.</string>
+    <string name="baby_chatlist_none">No way to list earlier chats is confirmed for %1$s yet.</string>
+    <string name="baby_chatlist_pick">Choose from a list of earlier chats</string>
+    <string name="baby_chatlist_latest">Continue the most recent chat</string>
+    <string name="baby_chatlist_show_list">Show the list of earlier chats</string>
+</resources>

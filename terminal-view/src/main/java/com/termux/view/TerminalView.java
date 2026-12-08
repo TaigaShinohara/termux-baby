@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
@@ -40,6 +41,7 @@ import androidx.annotation.RequiresApi;
 import com.termux.terminal.KeyHandler;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TextStyle;
 import com.termux.view.textselection.TextSelectionCursorController;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
@@ -72,6 +74,9 @@ public final class TerminalView extends View {
 
     float mScaleFactor = 1.f;
     final GestureAndScaleRecognizer mGestureRecognizer;
+
+    /** True from a long press that started a text selection until the finger is lifted. */
+    private boolean mDragSelecting;
 
     /** Keep track of where mouse touch event started which we report as mouse scroll. */
     private int mMouseScrollStartX = -1, mMouseScrollStartY = -1;
@@ -133,6 +138,10 @@ public final class TerminalView extends View {
 
     private static final String LOG_TAG = "TerminalView";
 
+    /** Text the IME is composing and has not yet sent to the terminal. */
+    private String mComposingText = "";
+    private final Paint mComposingPaint = new Paint();
+
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
@@ -177,6 +186,7 @@ public final class TerminalView extends View {
                     sendMouseEventCode(e, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
                 } else {
                     scrolledWithFinger = true;
+                    if (mClient.isTerminalScrollReversed()) distanceY = -distanceY;
                     distanceY += mScrollRemainder;
                     int deltaRows = (int) (distanceY / mRenderer.mFontLineSpacing);
                     mScrollRemainder = distanceY - deltaRows * mRenderer.mFontLineSpacing;
@@ -199,9 +209,12 @@ public final class TerminalView extends View {
                 // Do not start scrolling until last fling has been taken care of:
                 if (!mScroller.isFinished()) return true;
 
-                final boolean mouseTrackingAtStartOfFling = mEmulator.isMouseTrackingActive();
+                if (mClient.isTerminalScrollReversed()) velocityY = -velocityY;
+                // Mouse wheel events and alternate-screen arrow keys are relative, so fling
+                // over a +/- half-screen range instead of the transcript.
+                final boolean relativeAtStartOfFling = mEmulator.isMouseTrackingActive() || mEmulator.isAlternateBufferActive();
                 float SCALE = 0.25f;
-                if (mouseTrackingAtStartOfFling) {
+                if (relativeAtStartOfFling) {
                     mScroller.fling(0, 0, 0, -(int) (velocityY * SCALE), 0, 0, -mEmulator.mRows / 2, mEmulator.mRows / 2);
                 } else {
                     mScroller.fling(0, mTopRow, 0, -(int) (velocityY * SCALE), 0, 0, -mEmulator.getScreen().getActiveTranscriptRows(), 0);
@@ -212,14 +225,14 @@ public final class TerminalView extends View {
 
                     @Override
                     public void run() {
-                        if (mouseTrackingAtStartOfFling != mEmulator.isMouseTrackingActive()) {
+                        if (relativeAtStartOfFling != (mEmulator.isMouseTrackingActive() || mEmulator.isAlternateBufferActive())) {
                             mScroller.abortAnimation();
                             return;
                         }
                         if (mScroller.isFinished()) return;
                         boolean more = mScroller.computeScrollOffset();
                         int newY = mScroller.getCurrY();
-                        int diff = mouseTrackingAtStartOfFling ? (newY - mLastY) : (newY - mTopRow);
+                        int diff = relativeAtStartOfFling ? (newY - mLastY) : (newY - mTopRow);
                         doScroll(e2, diff);
                         mLastY = newY;
                         if (more) post(this);
@@ -250,9 +263,18 @@ public final class TerminalView extends View {
             public void onLongPress(MotionEvent event) {
                 if (mGestureRecognizer.isInProgress()) return;
                 if (mClient.onLongPress(event)) return;
-                if (!isSelectingText()) {
+                if (isSelectingText()) return;
+
+                if (getTextSelectionCursorController().isBlankAt(event)) {
+                    // Like a text field: long press on empty space offers "Paste" only.
+                    if (getTextSelectionCursorController().showPasteMenu(event)) {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    }
+                } else {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                     startTextSelectionMode(event);
+                    // The finger is still down: moving it now extends the selection.
+                    mDragSelecting = isSelectingText();
                 }
             }
         });
@@ -321,6 +343,11 @@ public final class TerminalView extends View {
                 // W/InputAttributes: Unexpected input class: inputType=0x00080090 imeOptions=0x02000000
                 // https://cs.android.com/android/platform/superproject/+/android-11.0.0_r40:packages/inputmethods/LatinIME/java/src/com/android/inputmethod/latin/InputAttributes.java;l=79
                 outAttrs.inputType = InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            } else if (JapaneseInput.isNeeded(getContext())) {
+                // Japanese keyboards cannot compose kana/kanji with TYPE_NULL (or with a
+                // password variation), so a real text field has to be declared for them.
+                // The not yet committed text is drawn at the cursor by drawComposingText().
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT;
             } else {
                 // Using InputType.NULL is the most correct input type and avoids issues with other hacks.
                 //
@@ -340,7 +367,20 @@ public final class TerminalView extends View {
         // keyboard on Android TV (see https://github.com/termux/termux-app/issues/221).
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN;
 
+        // A new connection starts with an empty buffer.
+        setComposingPreview("");
+
         return new BaseInputConnection(this, true) {
+
+            @Override
+            public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
+                    mClient.logInfo(LOG_TAG, "IME: setComposingText(\"" + text + "\", " + newCursorPosition + ")");
+                }
+                boolean result = super.setComposingText(text, newCursorPosition);
+                setComposingPreview(getEditable().toString());
+                return result;
+            }
 
             @Override
             public boolean finishComposingText() {
@@ -349,6 +389,7 @@ public final class TerminalView extends View {
 
                 sendTextToTerminal(getEditable());
                 getEditable().clear();
+                setComposingPreview("");
                 return true;
             }
 
@@ -364,6 +405,7 @@ public final class TerminalView extends View {
                 Editable content = getEditable();
                 sendTextToTerminal(content);
                 content.clear();
+                setComposingPreview("");
                 return true;
             }
 
@@ -375,7 +417,9 @@ public final class TerminalView extends View {
                 // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
                 KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
                 for (int i = 0; i < leftLength; i++) sendKeyEvent(deleteKey);
-                return super.deleteSurroundingText(leftLength, rightLength);
+                boolean result = super.deleteSurroundingText(leftLength, rightLength);
+                setComposingPreview(getEditable().toString());
+                return result;
             }
 
             void sendTextToTerminal(CharSequence text) {
@@ -435,6 +479,34 @@ public final class TerminalView extends View {
             }
 
         };
+    }
+
+    private void setComposingPreview(String text) {
+        if (text.equals(mComposingText)) return;
+        mComposingText = text;
+        invalidate();
+    }
+
+    /** Draw the text being composed by the IME at the cursor, underlined. */
+    private void drawComposingText(Canvas canvas) {
+        if (mComposingText.isEmpty()) return;
+
+        mComposingPaint.setAntiAlias(true);
+        mComposingPaint.setTypeface(mRenderer.mTypeface);
+        mComposingPaint.setTextSize(mRenderer.mTextSize);
+        mComposingPaint.setUnderlineText(true);
+
+        // Keep the end of the text, which is being typed, inside the view.
+        float width = mComposingPaint.measureText(mComposingText);
+        float x = Math.min(mEmulator.getCursorCol() * mRenderer.mFontWidth, getWidth() - width);
+        int row = Math.max(0, Math.min(mEmulator.getCursorRow() - mTopRow, mEmulator.mRows - 1));
+        float top = row * mRenderer.mFontLineSpacing + mRenderer.mFontLineSpacingAndAscent;
+        float bottom = top + mRenderer.mFontLineSpacing;
+
+        mComposingPaint.setColor(mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
+        canvas.drawRect(x, top, x + width, bottom, mComposingPaint);
+        mComposingPaint.setColor(mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]);
+        canvas.drawText(mComposingText, x, bottom - mComposingPaint.descent(), mComposingPaint);
     }
 
     @Override
@@ -608,7 +680,20 @@ public final class TerminalView extends View {
         if (mEmulator == null) return true;
         final int action = event.getAction();
 
+        final int actionMasked = event.getActionMasked();
+        if (actionMasked == MotionEvent.ACTION_DOWN) {
+            mDragSelecting = false;
+            hidePasteMenu();
+        }
+
         if (isSelectingText()) {
+            if (mDragSelecting) {
+                if (event.getPointerCount() > 1 || actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL) {
+                    mDragSelecting = false;
+                } else if (actionMasked == MotionEvent.ACTION_MOVE && mTextSelectionCursorController != null) {
+                    mTextSelectionCursorController.extendSelectionTo(event);
+                }
+            }
             updateFloatingToolbarVisibility(event);
             mGestureRecognizer.onTouchEvent(event);
             return true;
@@ -850,6 +935,7 @@ public final class TerminalView extends View {
                 + leftAltDownFromEvent + ")");
         }
 
+        hidePasteMenu();
         if (mTermSession == null) return;
 
         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
@@ -858,6 +944,11 @@ public final class TerminalView extends View {
 
         final boolean controlDown = controlDownFromEvent || mClient.readControlKey();
         final boolean altDown = leftAltDownFromEvent || mClient.readAltKey();
+
+        // Extra keys sent as plain characters (e.g. 'a') honour the SHIFT toggle too. Other sources
+        // (soft keyboard, hardware keys) already consumed the shift state before reaching here.
+        if (eventSource == KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD && mClient.readShiftKey())
+            codePoint = Character.toUpperCase(codePoint);
 
         if (mClient.onCodePoint(codePoint, controlDown, mTermSession)) return;
 
@@ -1030,6 +1121,8 @@ public final class TerminalView extends View {
             }
 
             mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+
+            drawComposingText(canvas);
 
             // render the text selection handles
             renderTextSelection();
@@ -1380,6 +1473,11 @@ public final class TerminalView extends View {
 
     private void showTextSelectionCursors(MotionEvent event) {
         getTextSelectionCursorController().show(event);
+    }
+
+    /** Hide the "Paste" toolbar that a long press on a blank cell shows. */
+    void hidePasteMenu() {
+        if (mTextSelectionCursorController != null) mTextSelectionCursorController.hidePasteMenu();
     }
 
     private boolean hideTextSelectionCursors() {
