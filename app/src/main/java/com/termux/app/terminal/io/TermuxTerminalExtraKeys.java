@@ -39,16 +39,18 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
     /**
      * Simple preset (default): plain control panel, 2 rows × 7 keys, one label per key
      * and no swipe-up popups. Shows exactly the keys a phone keyboard lacks:
-     * control keys (ESC / TAB / CTRL / ALT), navigation keys (HOME / END / PGUP / PGDN),
-     * an inverted-T arrow cluster (UP above LEFT / DOWN / RIGHT), and '-' / '/'.
+     * control keys (ESC / TAB / SHIFT / CTRL / ALT), navigation keys (HOME / END / PGUP / PGDN),
+     * an inverted-T arrow cluster (UP above LEFT / DOWN / RIGHT), and '/'.
+     * SHIFT (like CTRL / ALT) applies to the next key when tapped and locks when long-pressed,
+     * so SHIFT then TAB sends Shift+Tab and SHIFT then an arrow sends Shift+arrow.
      */
     public static final String PRESET_SIMPLE_EXTRA_KEYS =
-        "[['ESC', 'TAB', 'CTRL', 'ALT', 'UP', '-', '/'], " +
+        "[['ESC', 'TAB', 'SHIFT', 'CTRL', 'ALT', 'UP', '/'], " +
         "['HOME', 'END', 'PGUP', 'LEFT', 'DOWN', 'RIGHT', 'PGDN']]";
 
     /** Balanced preset: 2 rows × 6 spacious keys with inverted-T arrows. No popups. */
     public static final String PRESET_BALANCED_EXTRA_KEYS =
-        "[['ESC', 'TAB', {key: 'CTRL_C', display: '^C'}, {key: 'PASTE', display: 'Paste'}, 'UP', '-'], " +
+        "[['ESC', 'TAB', {key: 'CTRL_C', display: '^C'}, {key: 'PASTE', display: 'Paste'}, 'UP', 'SHIFT'], " +
         "['CTRL', 'ALT', '/', 'LEFT', 'DOWN', 'RIGHT']]";
 
     /** Returns the Extra Keys JSON specification for the given {@link BabyPreferences} preset. */

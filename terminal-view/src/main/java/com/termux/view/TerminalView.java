@@ -915,6 +915,11 @@ public final class TerminalView extends View {
         final boolean controlDown = controlDownFromEvent || mClient.readControlKey();
         final boolean altDown = leftAltDownFromEvent || mClient.readAltKey();
 
+        // Extra keys sent as plain characters (e.g. 'a') honour the SHIFT toggle too. Other sources
+        // (soft keyboard, hardware keys) already consumed the shift state before reaching here.
+        if (eventSource == KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD && mClient.readShiftKey())
+            codePoint = Character.toUpperCase(codePoint);
+
         if (mClient.onCodePoint(codePoint, controlDown, mTermSession)) return;
 
         if (controlDown) {
