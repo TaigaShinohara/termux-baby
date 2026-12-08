@@ -45,6 +45,7 @@ import com.termux.app.baby.BabyCommandExecutor;
 import com.termux.app.baby.BabyModeController;
 import com.termux.app.baby.BabyRunSession;
 import com.termux.app.baby.BabyShellDefaults;
+import com.termux.app.baby.BabyAgentInput;
 import com.termux.app.baby.BabyPreferences;
 import com.termux.app.baby.onboarding.BabyOnboardingActivity;
 import com.termux.app.terminal.TermuxActivityRootView;
@@ -1663,8 +1664,24 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mTermuxTerminalSessionActivityClient.addCommandSession(
             shell.getAbsolutePath(), command,
             TermuxConstants.TERMUX_HOME_DIR.getAbsolutePath());
+        registerAgentSessionIfAgent(command);
         refreshSessionBar();
         maybeOfferKeepAlive();
+    }
+
+    /**
+     * If the command just started is a supported agent's launch command, mark its (now
+     * current) terminal session so soft-keyboard Enter inserts a newline there. The mark is
+     * per session, so it ends with the agent and never touches ordinary shells.
+     */
+    private void registerAgentSessionIfAgent(@NonNull String command) {
+        if (!BabyPreferences.isAgentEnterNewline(this)) return;
+        String agentId = BabyAgentInput.agentIdForLaunchCommand(command);
+        if (BabyAgentInput.newlineSequenceFor(agentId) == null) return;
+        TerminalSession session = getCurrentSession();
+        if (session == null) return;
+        BabyAgentInput.register(session.mHandle);
+        showToast(getString(R.string.baby_agent_enter_newline_hint), true);
     }
 
     /**
