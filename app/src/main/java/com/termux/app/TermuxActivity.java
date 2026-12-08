@@ -982,7 +982,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (babyCommandListButton != null) {
             babyCommandListButton.setOnClickListener(v -> {
                 if (isFinishing() || isDestroyed()) return;
-                new com.termux.app.baby.BabyCommandReferenceSheet(this).show();
+                // Find a running CLI agent off the UI thread (reads /proc), then show
+                // its own commands above the normal list.
+                TerminalSession agentSession = getCurrentSession();
+                final int shellPid = agentSession == null ? -1 : agentSession.getPid();
+                new Thread(() -> {
+                    String agentId = com.termux.app.baby.BabyAgentCommands.detectRunningAgent(shellPid);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        new com.termux.app.baby.BabyCommandReferenceSheet(this, agentId).show();
+                    });
+                }, "BabyAgentDetect").start();
             });
         }
 
