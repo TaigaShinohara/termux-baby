@@ -89,6 +89,12 @@ public final class BabyInterruptedRunStore {
             // upgrade, update.
             "i", "in", "ins", "rei", "un", "uni", "up", "upg", "upd"));
 
+    /** Verbs apt refuses to finish while a package is still unconfigured. */
+    private static final java.util.Set<String> CONFIGURING_VERBS = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "install", "reinstall", "upgrade", "full-upgrade", "dist-upgrade", "safe-upgrade",
+            "add", "i", "in", "ins", "rei", "up", "upg"));
+
     /** Options of pkg/apt/apt-get whose value is the next word (e.g. {@code -o X=Y}). */
     private static final java.util.Set<String> OPTIONS_WITH_VALUE = new java.util.HashSet<>(
         java.util.Arrays.asList("-o", "-c", "-t", "-a", "--option", "--config-file",
@@ -221,6 +227,46 @@ public final class BabyInterruptedRunStore {
             }
         }
         return false;
+    }
+
+    /** True when success proves dpkg has no package left unconfigured. */
+    private static boolean configuresPackages(@NonNull String command) {
+        for (String[] words : commandsOf(command)) {
+            if (words == null) continue;
+            String program = programName(words[0]);
+            if (DPKG_MANAGERS.contains(program)) {
+                String verb = firstVerb(words);
+                if (verb != null && CONFIGURING_VERBS.contains(verb)) return true;
+            } else if (program.equals("dpkg")
+                && java.util.Arrays.asList(words).contains("--configure")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True for a long job that installs nothing (a server, a project script, a clone). It runs
+     * outside the one-at-a-time queue, so it cannot hold every other run for half an hour.
+     */
+    static boolean runsBesideQueue(@NonNull String command) {
+        if (command.length() > MAX_CLASSIFIED_LENGTH) return false;
+        if (!isLongRunningCommand(command) || isPackageCommand(command)) return false;
+        for (String[] words : commandsOf(command)) {
+            if (words == null) continue;
+            String program = programName(words[0]);
+            if (program.startsWith("python") && words.length > 3 && "-m".equals(words[1])
+                && words[2].startsWith("pip")) {
+                return false;
+            }
+            if (LANGUAGE_MANAGERS.contains(program)) {
+                String verb = firstVerb(words);
+                if (verb == null ? program.equals("yarn") : LANGUAGE_INSTALL_VERBS.contains(verb)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -431,7 +477,13 @@ public final class BabyInterruptedRunStore {
             BabyRunSession.State state = session.getState();
             BabyCommandExecutor.ExecutionResult result = session.getResult();
             if (state == BabyRunSession.State.SUCCESS) {
-                editor.putBoolean(K_REPAIR, false);
+                // `pkg update` or `remove` succeeding says nothing about a half-configured
+                // package: only a run that configures, or a retry of the broken one, clears it.
+                String broken = prefs(context).getString(K_REPAIR_SOURCE, null);
+                if (configuresPackages(session.command)
+                    || (broken != null && broken.equals(session.sourceId))) {
+                    editor.putBoolean(K_REPAIR, false);
+                }
             } else if (state == BabyRunSession.State.CANCELLED) {
                 setRepair(editor, Reason.CANCELLED, session.sourceId);
             } else if (result != null && result.timedOut) {

@@ -443,6 +443,45 @@ public class BabyExecCoreRound2Test {
         assertNull(BabyInterruptedRunStore.getPendingRepair(context));
     }
 
+    @Test
+    public void pkgUpdateSuccess_keepsTheRepairOffer_installClearsIt() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        BabyInterruptedRunStore.clearRepair(context);
+        BabyRunSessions sessions = new BabyRunSessions(context, executor);
+        BabyRunSession broken = sessions.registry.create(
+            "Install", R.drawable.ic_baby_sparkle, p("pkg() { sleep 300; }; pkg install"),
+            BabyAction.OutputFormat.INSTALL, 1, null, "install_broken");
+        broken.start(executor);
+        waitForState(broken, BabyRunSession.State.FAILED);
+        assertNotNull(BabyInterruptedRunStore.getPendingRepair(context));
+
+        BabyRunSession update = sessions.registry.create(
+            "Update", R.drawable.ic_baby_sparkle, p("pkg() { :; }; pkg update"),
+            BabyAction.OutputFormat.GENERIC, 60, null, "update");
+        update.start(executor);
+        waitForState(update, BabyRunSession.State.SUCCESS);
+        assertNotNull(BabyInterruptedRunStore.getPendingRepair(context));
+
+        BabyRunSession install = sessions.registry.create(
+            "Other", R.drawable.ic_baby_sparkle, p("pkg() { :; }; pkg install"),
+            BabyAction.OutputFormat.INSTALL, 60, null, "install_other");
+        install.start(executor);
+        waitForState(install, BabyRunSession.State.SUCCESS);
+        assertNull(BabyInterruptedRunStore.getPendingRepair(context));
+    }
+
+    @Test
+    public void onlyLongJobsThatInstallNothingLeaveTheQueue() {
+        for (String c : new String[] {"npm run dev", "python3 -m http.server", "git clone u",
+            "node server.js"}) {
+            assertTrue(c, BabyInterruptedRunStore.runsBesideQueue(c));
+        }
+        for (String c : new String[] {"ls", "sleep 2", "pkg install git", "npm install x",
+            "python3 -m pip install x", "pkg update && npm run dev"}) {
+            assertFalse(c, BabyInterruptedRunStore.runsBesideQueue(c));
+        }
+    }
+
     // ---- L-3 / L-5 -------------------------------------------------------------------
 
     @Test

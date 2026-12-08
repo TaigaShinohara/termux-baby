@@ -286,7 +286,7 @@ public final class BabyRunSession {
         if (!started.compareAndSet(false, true)) return;
         // A run that has to wait for another one is shown as QUEUED, not as
         // "running": its timeout clock only starts when it really begins.
-        boolean mustWait = executor.isBusy();
+        boolean mustWait = executor.wouldWait(command);
         if (mustWait) {
             state = State.QUEUED;
         }

@@ -622,6 +622,18 @@ public final class BabyCommandExecutor {
         return gate.pending.get() > 0 || gate.busy();
     }
 
+    /** True when {@code command}, submitted now, would have to wait. */
+    boolean wouldWait(@NonNull String command) {
+        return !BabyInterruptedRunStore.runsBesideQueue(command) && isBusy();
+    }
+
+    /** Ticket of a run that does not take part in the queue. */
+    private static final long NO_TICKET = -1;
+
+    private long takeTicket(@NonNull String command) {
+        return BabyInterruptedRunStore.runsBesideQueue(command) ? NO_TICKET : gate.take();
+    }
+
     /**
      * Returns true if Termux bootstrap shell ($PREFIX/bin/sh) is present and executable.
      */
@@ -660,8 +672,9 @@ public final class BabyCommandExecutor {
         final ExecutionHandle handle = new ExecutionHandle();
         final int effectiveTimeout = timeoutSeconds > 0 ? timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
 
-        gate.pending.incrementAndGet();
-        final long ticket = gate.take();
+        final long ticket = takeTicket(command);
+        final boolean queued = ticket != NO_TICKET;
+        if (queued) gate.pending.incrementAndGet();
         try {
             executor.execute(() -> {
                 ExecutionResult result;
@@ -671,15 +684,17 @@ public final class BabyCommandExecutor {
                     logError("executeBlocking failed", t);
                     result = failedResult(command, t, 0, "", "");
                 } finally {
-                    gate.pending.decrementAndGet();
+                    if (queued) gate.pending.decrementAndGet();
                 }
                 deliverComplete(callback, result);
             });
         } catch (Throwable rejected) {
             // Executor shut down (or out of threads): never leave the caller
             // waiting for a completion that cannot come.
-            gate.pending.decrementAndGet();
-            gate.done(ticket);
+            if (queued) {
+                gate.pending.decrementAndGet();
+                gate.done(ticket);
+            }
             logError("executeAsync rejected", rejected);
             deliverComplete(callback, failedResult(command, rejected, 0, "", ""));
         }
@@ -724,7 +739,7 @@ public final class BabyCommandExecutor {
         @NonNull ExecutionHandle handle,
         @Nullable Callback liveCallback
     ) {
-        return executeTicketed(command, timeoutSeconds, handle, liveCallback, gate.take());
+        return executeTicketed(command, timeoutSeconds, handle, liveCallback, takeTicket(command));
     }
 
     /** Waits for {@code ticket}'s turn, runs, and always hands the turn back. */
@@ -738,7 +753,7 @@ public final class BabyCommandExecutor {
     ) {
         long queueStartMs = System.currentTimeMillis();
         try {
-            if (!gate.await(ticket, handle)) {
+            if (ticket != NO_TICKET && !gate.await(ticket, handle)) {
                 return new ExecutionResult(
                     command, 130, "", "", false, true, false,
                     System.currentTimeMillis() - queueStartMs
@@ -755,7 +770,7 @@ public final class BabyCommandExecutor {
             logError("executeBlockingLocked failed", t);
             return failedResult(command, t, System.currentTimeMillis() - queueStartMs, "", "");
         } finally {
-            gate.done(ticket);
+            if (ticket != NO_TICKET) gate.done(ticket);
         }
     }
 
