@@ -75,6 +75,9 @@ public final class TerminalView extends View {
     float mScaleFactor = 1.f;
     final GestureAndScaleRecognizer mGestureRecognizer;
 
+    /** True from a long press that started a text selection until the finger is lifted. */
+    private boolean mDragSelecting;
+
     /** Keep track of where mouse touch event started which we report as mouse scroll. */
     private int mMouseScrollStartX = -1, mMouseScrollStartY = -1;
     /** Keep track of the time when a touch event leading to sending mouse scroll events started. */
@@ -260,9 +263,18 @@ public final class TerminalView extends View {
             public void onLongPress(MotionEvent event) {
                 if (mGestureRecognizer.isInProgress()) return;
                 if (mClient.onLongPress(event)) return;
-                if (!isSelectingText()) {
+                if (isSelectingText()) return;
+
+                if (getTextSelectionCursorController().isBlankAt(event)) {
+                    // Like a text field: long press on empty space offers "Paste" only.
+                    if (getTextSelectionCursorController().showPasteMenu(event)) {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    }
+                } else {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                     startTextSelectionMode(event);
+                    // The finger is still down: moving it now extends the selection.
+                    mDragSelecting = isSelectingText();
                 }
             }
         });
@@ -668,7 +680,20 @@ public final class TerminalView extends View {
         if (mEmulator == null) return true;
         final int action = event.getAction();
 
+        final int actionMasked = event.getActionMasked();
+        if (actionMasked == MotionEvent.ACTION_DOWN) {
+            mDragSelecting = false;
+            hidePasteMenu();
+        }
+
         if (isSelectingText()) {
+            if (mDragSelecting) {
+                if (event.getPointerCount() > 1 || actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL) {
+                    mDragSelecting = false;
+                } else if (actionMasked == MotionEvent.ACTION_MOVE && mTextSelectionCursorController != null) {
+                    mTextSelectionCursorController.extendSelectionTo(event);
+                }
+            }
             updateFloatingToolbarVisibility(event);
             mGestureRecognizer.onTouchEvent(event);
             return true;
@@ -910,6 +935,7 @@ public final class TerminalView extends View {
                 + leftAltDownFromEvent + ")");
         }
 
+        hidePasteMenu();
         if (mTermSession == null) return;
 
         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
@@ -1447,6 +1473,11 @@ public final class TerminalView extends View {
 
     private void showTextSelectionCursors(MotionEvent event) {
         getTextSelectionCursorController().show(event);
+    }
+
+    /** Hide the "Paste" toolbar that a long press on a blank cell shows. */
+    void hidePasteMenu() {
+        if (mTextSelectionCursorController != null) mTextSelectionCursorController.hidePasteMenu();
     }
 
     private boolean hideTextSelectionCursors() {

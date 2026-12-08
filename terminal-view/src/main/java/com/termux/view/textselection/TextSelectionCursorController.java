@@ -1,5 +1,6 @@
 package com.termux.view.textselection;
 
+import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Rect;
@@ -29,10 +30,17 @@ public class TextSelectionCursorController implements CursorController {
     private final int mHandleHeight;
     private int mSelX1 = -1, mSelX2 = -1, mSelY1 = -1, mSelY2 = -1;
 
+    /** The word that was long pressed. A long press drag extends the selection from it. */
+    private int mAnchorX1 = -1, mAnchorX2 = -1, mAnchorY1 = -1, mAnchorY2 = -1;
+
     private ActionMode mActionMode;
+    /** The "Paste" only toolbar shown by a long press on a blank cell. */
+    private ActionMode mPasteActionMode;
+    private int mLastContentRectKey;
     public final int ACTION_COPY = 1;
     public final int ACTION_PASTE = 2;
     public final int ACTION_MORE = 3;
+    public final int ACTION_SELECT_ALL = 4;
 
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
@@ -44,6 +52,7 @@ public class TextSelectionCursorController implements CursorController {
 
     @Override
     public void show(MotionEvent event) {
+        hidePasteMenu();
         setInitialTextSelectionPosition(event);
         mStartHandle.positionAtCursor(mSelX1, mSelY1, true);
         mEndHandle.positionAtCursor(mSelX2 + 1, mSelY2, true);
@@ -73,6 +82,7 @@ public class TextSelectionCursorController implements CursorController {
         }
 
         mSelX1 = mSelY1 = mSelX2 = mSelY2 = -1;
+        mAnchorX1 = mAnchorY1 = mAnchorX2 = mAnchorY2 = -1;
         mIsSelectingText = false;
 
         return true;
@@ -87,26 +97,208 @@ public class TextSelectionCursorController implements CursorController {
 
         if (mActionMode != null) {
             mActionMode.invalidate();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                // The floating toolbar only follows the selection if told that it moved.
+                final int key = ((mSelX1 * 31 + mSelY1) * 31 + mSelX2) * 31 + mSelY2 + terminalView.getTopRow() * 7;
+                if (key != mLastContentRectKey) {
+                    mLastContentRectKey = key;
+                    mActionMode.invalidateContentRect();
+                }
+            }
         }
     }
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
-        int[] columnAndRow = terminalView.getColumnAndRow(event, true);
-        mSelX1 = mSelX2 = columnAndRow[0];
-        mSelY1 = mSelY2 = columnAndRow[1];
+        final int[] cell = getCellAt(event);
+        mSelX1 = mSelX2 = cell[0];
+        mSelY1 = mSelY2 = cell[1];
 
-        TerminalBuffer screen = terminalView.mEmulator.getScreen();
-        if (!" ".equals(screen.getSelectedText(mSelX1, mSelY1, mSelX1, mSelY1))) {
-            // Selecting something other than whitespace. Expand to word.
-            while (mSelX1 > 0 && !"".equals(screen.getSelectedText(mSelX1 - 1, mSelY1, mSelX1 - 1, mSelY1))) {
-                mSelX1--;
-            }
-            while (mSelX2 < terminalView.mEmulator.mColumns - 1 && !"".equals(screen.getSelectedText(mSelX2 + 1, mSelY1, mSelX2 + 1, mSelY1))) {
-                mSelX2++;
-            }
+        // Expand to the word under the finger. On a blank cell only that cell is selected.
+        final int[] word = findWordAt(cell[0], cell[1]);
+        if (word != null) {
+            mSelX1 = word[0];
+            mSelX2 = word[1];
         }
+
+        mAnchorX1 = mSelX1;
+        mAnchorX2 = mSelX2;
+        mAnchorY1 = mSelY1;
+        mAnchorY2 = mSelY2;
     }
-    
+
+    /** The terminal column and row (relative to the scrolled screen) under the touch, kept inside the screen. */
+    private int[] getCellAt(MotionEvent event) {
+        final int[] columnAndRow = terminalView.getColumnAndRow(event, true);
+        final int scrollRows = terminalView.mEmulator.getScreen().getActiveRows() - terminalView.mEmulator.mRows;
+        columnAndRow[0] = Math.max(0, Math.min(columnAndRow[0], terminalView.mEmulator.mColumns - 1));
+        columnAndRow[1] = Math.max(-scrollRows, Math.min(columnAndRow[1], terminalView.mEmulator.mRows - 1));
+        return columnAndRow;
+    }
+
+    /** {start, end} columns of the word at the cell, or null if the cell is blank. */
+    @Nullable
+    private int[] findWordAt(int column, int row) {
+        final String line = terminalView.mEmulator.getScreen()
+            .getSelectedText(0, row, terminalView.mEmulator.mColumns - 1, row, false);
+        return TerminalWordSelector.findWord(line, column);
+    }
+
+    /** Whether the touched cell holds no text (whitespace, or past the end of the line). */
+    public boolean isBlankAt(MotionEvent event) {
+        final int[] cell = getCellAt(event);
+        return findWordAt(cell[0], cell[1]) == null;
+    }
+
+    /**
+     * While the finger is still down after a long press, extend the selection from the long pressed
+     * word to the word under the finger, like long press and drag in a normal text field.
+     */
+    public void extendSelectionTo(MotionEvent event) {
+        if (!isActive() || mAnchorX1 < 0) return;
+
+        final int scrollRows = terminalView.mEmulator.getScreen().getActiveRows() - terminalView.mEmulator.mRows;
+        final int[] cell = getCellAt(event);
+        final int column = cell[0];
+        final int row = cell[1];
+        final int[] word = findWordAt(column, row);
+        final int wordStart = word != null ? word[0] : column;
+        final int wordEnd = word != null ? word[1] : column;
+
+        if (row < mAnchorY1 || (row == mAnchorY1 && column < mAnchorX1)) {
+            mSelX1 = wordStart;
+            mSelY1 = row;
+            mSelX2 = mAnchorX2;
+            mSelY2 = mAnchorY2;
+        } else if (row > mAnchorY2 || (row == mAnchorY2 && column > mAnchorX2)) {
+            mSelX1 = mAnchorX1;
+            mSelY1 = mAnchorY1;
+            mSelX2 = wordEnd;
+            mSelY2 = row;
+        } else {
+            mSelX1 = mAnchorX1;
+            mSelY1 = mAnchorY1;
+            mSelX2 = mAnchorX2;
+            mSelY2 = mAnchorY2;
+        }
+
+        if (!terminalView.mEmulator.isAlternateBufferActive()) {
+            // Scroll when the finger is at the top or the bottom edge of the view.
+            final float margin = terminalView.mRenderer.getFontLineSpacing() / 2f;
+            int topRow = terminalView.getTopRow();
+            if (event.getY() < margin) {
+                topRow = Math.max(topRow - 1, -scrollRows);
+            } else if (event.getY() > terminalView.getHeight() - margin) {
+                topRow = Math.min(topRow + 1, 0);
+            }
+            terminalView.setTopRow(topRow);
+        }
+
+        terminalView.invalidate();
+    }
+
+    /** Select everything that is on the screen right now. */
+    public void selectAll() {
+        if (!isActive()) return;
+        final int topRow = terminalView.getTopRow();
+        mSelX1 = 0;
+        mSelY1 = topRow;
+        mSelX2 = terminalView.mEmulator.mColumns - 1;
+        mSelY2 = topRow + terminalView.mEmulator.mRows - 1;
+        mAnchorX1 = mSelX1;
+        mAnchorY1 = mSelY1;
+        mAnchorX2 = mSelX2;
+        mAnchorY2 = mSelY2;
+        terminalView.invalidate();
+    }
+
+    /**
+     * Show a floating "Paste" toolbar at the touch, without selecting anything. Returns false (and
+     * shows nothing) if the clipboard holds no text.
+     */
+    public boolean showPasteMenu(MotionEvent event) {
+        hidePasteMenu();
+        if (!hasClipboardText()) return false;
+
+        final float x = event.getX();
+        final float y = event.getY();
+        final ActionMode.Callback callback = new ActionMode.Callback() {
+            @Override
+            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text)
+                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
+                return true;
+            }
+
+            @Override
+            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                return false;
+            }
+
+            @Override
+            public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                if (item.getItemId() == ACTION_PASTE) {
+                    hidePasteMenu();
+                    if (terminalView.mTermSession != null) terminalView.mTermSession.onPasteTextFromClipboard();
+                }
+                return true;
+            }
+
+            @Override
+            public void onDestroyActionMode(ActionMode mode) {
+                if (mPasteActionMode == mode) mPasteActionMode = null;
+            }
+        };
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            mPasteActionMode = terminalView.startActionMode(callback);
+        } else {
+            //noinspection NewApi
+            mPasteActionMode = terminalView.startActionMode(new ActionMode.Callback2() {
+                @Override
+                public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                    return callback.onCreateActionMode(mode, menu);
+                }
+
+                @Override
+                public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                    return false;
+                }
+
+                @Override
+                public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                    return callback.onActionItemClicked(mode, item);
+                }
+
+                @Override
+                public void onDestroyActionMode(ActionMode mode) {
+                    callback.onDestroyActionMode(mode);
+                }
+
+                @Override
+                public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
+                    final int halfWidth = Math.round(terminalView.mRenderer.getFontWidth());
+                    final int height = Math.round(terminalView.mRenderer.getFontLineSpacing());
+                    final int top = Math.max(0, Math.round(y) - height);
+                    outRect.set(Math.max(0, Math.round(x) - halfWidth), top, Math.round(x) + halfWidth, Math.max(top + 1, Math.round(y)));
+                }
+            }, ActionMode.TYPE_FLOATING);
+        }
+        return mPasteActionMode != null;
+    }
+
+    public void hidePasteMenu() {
+        final ActionMode mode = mPasteActionMode;
+        mPasteActionMode = null;
+        if (mode != null) mode.finish();
+    }
+
+    private boolean hasClipboardText() {
+        final ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null || !clipboard.hasPrimaryClip()) return false;
+        final ClipDescription description = clipboard.getPrimaryClipDescription();
+        return description != null && description.hasMimeType("text/*");
+    }
+
     public void setActionModeCallBacks() {
         final ActionMode.Callback callback = new ActionMode.Callback() {
             @Override
@@ -116,6 +308,7 @@ public class TextSelectionCursorController implements CursorController {
                 ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
+                menu.add(Menu.NONE, ACTION_SELECT_ALL, Menu.NONE, R.string.select_all_text);
                 menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
                 return true;
             }
@@ -141,6 +334,9 @@ public class TextSelectionCursorController implements CursorController {
                     case ACTION_PASTE:
                         terminalView.stopTextSelectionMode();
                         terminalView.mTermSession.onPasteTextFromClipboard();
+                        break;
+                    case ACTION_SELECT_ALL:
+                        selectAll();
                         break;
                     case ACTION_MORE:
                         // We first store the selected text in case TerminalViewClient needs the
@@ -192,24 +388,29 @@ public class TextSelectionCursorController implements CursorController {
 
             @Override
             public void onGetContentRect(ActionMode mode, View view, Rect outRect) {
-                int x1 = Math.round(mSelX1 * terminalView.mRenderer.getFontWidth());
-                int x2 = Math.round(mSelX2 * terminalView.mRenderer.getFontWidth());
-                int y1 = Math.round((mSelY1 - 1 - terminalView.getTopRow()) * terminalView.mRenderer.getFontLineSpacing());
-                int y2 = Math.round((mSelY2 + 1 - terminalView.getTopRow()) * terminalView.mRenderer.getFontLineSpacing());
+                final float fontWidth = terminalView.mRenderer.getFontWidth();
+                final float lineSpacing = terminalView.mRenderer.getFontLineSpacing();
+                final int topRow = terminalView.getTopRow();
+                final int viewWidth = terminalView.getWidth();
+                final int viewHeight = terminalView.getHeight();
 
-                if (x1 > x2) {
-                    int tmp = x1;
-                    x1 = x2;
-                    x2 = tmp;
+                // Left and right are the whole selection, which spans the full width if it covers several rows.
+                int left = 0;
+                int right = viewWidth;
+                if (mSelY1 == mSelY2) {
+                    left = Math.round(Math.min(mSelX1, mSelX2) * fontWidth);
+                    right = Math.round((Math.max(mSelX1, mSelX2) + 1) * fontWidth);
                 }
+                // Top of the first selected row to the bottom of the last one. The handles hang below
+                // the selection, so the rect reaches down over them to keep the toolbar clear of them.
+                int top = Math.round((mSelY1 - topRow) * lineSpacing);
+                int bottom = Math.round((mSelY2 + 1 - topRow) * lineSpacing) + mHandleHeight;
 
-                int terminalBottom = terminalView.getBottom();
-                int top = y1 + mHandleHeight;
-                int bottom = y2 + mHandleHeight;
-                if (top > terminalBottom) top = terminalBottom;
-                if (bottom > terminalBottom) bottom = terminalBottom;
-
-                outRect.set(x1, top, x2, bottom);
+                top = Math.max(0, Math.min(top, viewHeight - 1));
+                bottom = Math.max(top + 1, Math.min(bottom, viewHeight));
+                left = Math.max(0, Math.min(left, viewWidth - 1));
+                right = Math.max(left + 1, Math.min(right, viewWidth));
+                outRect.set(left, top, right, bottom);
             }
         }, ActionMode.TYPE_FLOATING);
     }
@@ -352,6 +553,7 @@ public class TextSelectionCursorController implements CursorController {
 
     @Override
     public void onDetached() {
+        hidePasteMenu();
     }
 
     @Override
