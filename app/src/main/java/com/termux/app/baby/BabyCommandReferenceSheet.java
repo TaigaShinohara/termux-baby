@@ -51,7 +51,7 @@ public final class BabyCommandReferenceSheet extends BottomSheetDialog {
             if (arrayId == 0) continue;
 
             TextView header = new TextView(context);
-            header.setTextAppearance(R.style.TextAppearance_Baby_Title);
+            androidx.core.widget.TextViewCompat.setTextAppearance(header, R.style.TextAppearance_Baby_Title);
             header.setText(categories[i]);
             float d = res.getDisplayMetrics().density;
             header.setPadding(0, (int) ((i == 0 ? 8 : 24) * d), 0, (int) (8 * d));
