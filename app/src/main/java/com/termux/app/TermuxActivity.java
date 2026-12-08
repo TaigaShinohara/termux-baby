@@ -42,8 +42,10 @@ import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.baby.BabyAction;
 import com.termux.app.baby.BabyCommandExecutor;
+import com.termux.app.baby.BabyLoadMeterView;
 import com.termux.app.baby.BabyModeController;
 import com.termux.app.baby.BabyRunSession;
+import com.termux.app.baby.BabySessionLoad;
 import com.termux.app.baby.BabyShellDefaults;
 import com.termux.app.baby.BabyPreferences;
 import com.termux.app.baby.onboarding.BabyOnboardingActivity;
@@ -235,9 +237,53 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         @Override
         public void run() {
             refreshSessionBar();
+            sampleSessionLoad();
             mSessionBarHandler.postDelayed(this, 2500);
         }
     };
+
+    /**
+     * Load meters on the session chips: how heavy each session is. Walking
+     * /proc is too slow for the UI thread, so one background thread samples
+     * and posts the readings back; the chips are updated in place (no chip
+     * rebuild) every poll.
+     */
+    private static final class LoadChip {
+        final BabyLoadMeterView meter;
+        final TextView text;
+        final View chip;
+        final String baseDescription;
+        final TerminalSession terminal;
+        final BabyRunSession run;
+
+        LoadChip(View chip, BabyLoadMeterView meter, TextView text, String baseDescription,
+                 TerminalSession terminal, BabyRunSession run) {
+            this.chip = chip;
+            this.meter = meter;
+            this.text = text;
+            this.baseDescription = baseDescription;
+            this.terminal = terminal;
+            this.run = run;
+        }
+
+        /** Root pid of what this chip stands for, or -1 when it is not running. */
+        int pid() {
+            if (terminal != null) return terminal.isRunning() ? terminal.getPid() : -1;
+            return run != null && run.isRunning() ? run.getRootPid() : -1;
+        }
+    }
+
+    private final java.util.List<LoadChip> mLoadChips = new ArrayList<>();
+    private java.util.Map<Integer, BabySessionLoad.Reading> mSessionLoad = java.util.Collections.emptyMap();
+    private final BabySessionLoad.Sampler mSessionLoadSampler = BabySessionLoad.Sampler.forDevice();
+    private final java.util.concurrent.atomic.AtomicBoolean mSessionLoadInFlight =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.ExecutorService mSessionLoadExecutor =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "BabySessionLoad");
+            thread.setDaemon(true);
+            return thread;
+        });
     private boolean mIsBabyModeActive = false;
 
     /** Guards against re-entrant rebuilds (pruning notifies the list, which refreshes the bar). */
@@ -559,6 +605,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // Stop the session-bar poller here too (onStop alone is not a
         // guarantee — a destroy without a preceding stop would leak it).
         mSessionBarHandler.removeCallbacksAndMessages(null);
+        mSessionLoadExecutor.shutdownNow();
         cancelDotPulseAnimators();
         dismissTrackedDialogs();
 
@@ -1459,6 +1506,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         cancelDotPulseAnimators();
         mSessionBarChips.removeAllViews();
+        mLoadChips.clear();
         android.view.LayoutInflater inflater = android.view.LayoutInflater.from(this);
 
         for (BabyRunSession runSession : runSessions) {
@@ -1481,6 +1529,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 state.setText(runChipStateRes(runSession.getState()));
             }
             chip.setContentDescription(runSession.title + ". " + state.getText());
+            registerLoadChip(chip, runSession.title + ". " + state.getText(), null, runSession);
             chip.setOnClickListener(v -> {
                 if (mBabyModeController != null) {
                     mBabyModeController.openRunSession(runSession);
@@ -1528,6 +1577,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                     ? R.string.baby_session_bar_done : R.string.baby_session_bar_failed);
             }
             chip.setContentDescription(title.getText() + ". " + state.getText());
+            registerLoadChip(chip, title.getText() + ". " + state.getText(), terminalSession, null);
             chip.setOnClickListener(v -> {
                 TermuxService service = mTermuxService;
                 if (service == null || service.getIndexOfSession(terminalSession) < 0) {
@@ -1551,6 +1601,97 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
 
         mSessionBar.setVisibility(mSessionBarChips.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+        // New chips start with the latest readings instead of blank meters.
+        applySessionLoad();
+    }
+
+    private void registerLoadChip(View chip, String baseDescription,
+                                  TerminalSession terminal, BabyRunSession run) {
+        BabyLoadMeterView meter = chip.findViewById(R.id.chip_load);
+        TextView text = chip.findViewById(R.id.chip_load_text);
+        if (meter == null || text == null) return;
+        LoadChip loadChip = new LoadChip(chip, meter, text, baseDescription, terminal, run);
+        mLoadChips.add(loadChip);
+        chip.setOnLongClickListener(v -> {
+            BabySessionLoad.Reading reading = mSessionLoad.get(loadChip.pid());
+            if (reading != null) {
+                Toast.makeText(this, loadDetailText(reading), Toast.LENGTH_LONG).show();
+            }
+            return reading != null;
+        });
+    }
+
+    /** Samples every running session's process tree off the UI thread. */
+    private void sampleSessionLoad() {
+        if (mLoadChips.isEmpty()) return;
+        java.util.List<Integer> pids = new ArrayList<>();
+        for (LoadChip loadChip : mLoadChips) {
+            int pid = loadChip.pid();
+            if (pid > 1) pids.add(pid);
+        }
+        if (pids.isEmpty()) {
+            mSessionLoad = java.util.Collections.emptyMap();
+            applySessionLoad();
+            return;
+        }
+        if (!mSessionLoadInFlight.compareAndSet(false, true)) return;
+        try {
+            mSessionLoadExecutor.execute(() -> {
+                java.util.Map<Integer, BabySessionLoad.Reading> readings =
+                    mSessionLoadSampler.sample(pids, android.os.SystemClock.elapsedRealtime());
+                mSessionBarHandler.post(() -> {
+                    mSessionLoadInFlight.set(false);
+                    mSessionLoad = readings;
+                    applySessionLoad();
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
+            mSessionLoadInFlight.set(false);
+        }
+    }
+
+    /** Pushes the latest readings into the chips' meters in place. */
+    private void applySessionLoad() {
+        for (LoadChip loadChip : mLoadChips) {
+            BabySessionLoad.Reading reading = mSessionLoad.get(loadChip.pid());
+            if (reading == null) {
+                loadChip.meter.setVisibility(View.GONE);
+                loadChip.text.setVisibility(View.GONE);
+                loadChip.chip.setContentDescription(loadChip.baseDescription);
+                continue;
+            }
+            loadChip.meter.setVisibility(View.VISIBLE);
+            loadChip.meter.setLevel(reading.level);
+            boolean busy = reading.level != BabySessionLoad.Level.IDLE;
+            loadChip.text.setVisibility(busy ? View.VISIBLE : View.GONE);
+            if (busy) {
+                loadChip.text.setText(getString(R.string.baby_load_percent, Math.round(reading.cpuPercent)));
+            }
+            loadChip.chip.setContentDescription(loadChip.baseDescription + ". "
+                + getString(R.string.baby_load_a11y, loadLevelLabel(reading.level)));
+        }
+    }
+
+    private String loadLevelLabel(BabySessionLoad.Level level) {
+        switch (level) {
+            case HIGH:
+                return getString(R.string.baby_load_high);
+            case MEDIUM:
+                return getString(R.string.baby_load_medium);
+            case LOW:
+                return getString(R.string.baby_load_low);
+            case IDLE:
+            default:
+                return getString(R.string.baby_load_idle);
+        }
+    }
+
+    private String loadDetailText(BabySessionLoad.Reading reading) {
+        return getString(R.string.baby_load_detail,
+            loadLevelLabel(reading.level),
+            Math.round(reading.cpuPercent),
+            android.text.format.Formatter.formatShortFileSize(this, reading.rssBytes),
+            reading.processCount);
     }
 
     /** Label for a run chip: queued / stopping / cancelled are not "Running" or "Failed". */

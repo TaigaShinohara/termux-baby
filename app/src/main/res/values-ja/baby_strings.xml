@@ -158,6 +158,14 @@
     <string name="baby_session_close_run_message">「%1$s」はまだ実行中です。止めて閉じます。</string>
     <string name="baby_session_close_button">閉じる</string>
     <string name="baby_session_bar_current">表示中</string>
+    <!-- Session load meter (how heavy each session is) -->
+    <string name="baby_load_idle">ほぼ止まっている</string>
+    <string name="baby_load_low">軽い</string>
+    <string name="baby_load_medium">ふつう</string>
+    <string name="baby_load_high">重い</string>
+    <string name="baby_load_percent">%1$d%%</string>
+    <string name="baby_load_a11y">処理の重さ: %1$s</string>
+    <string name="baby_load_detail">処理の重さ: %1$s（CPU %2$d%%・メモリ %3$s・プロセス %4$d個）</string>
 
     <string name="baby_tool_python_name">Python</string>
     <string name="baby_tool_python_desc">プログラミング学習や自動化に人気の言語</string>
