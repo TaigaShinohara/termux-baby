@@ -966,6 +966,14 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             );
         }
 
+        View babyCommandListButton = findViewById(R.id.baby_command_list_button);
+        if (babyCommandListButton != null) {
+            babyCommandListButton.setOnClickListener(v -> {
+                if (isFinishing() || isDestroyed()) return;
+                new com.termux.app.baby.BabyCommandReferenceSheet(this).show();
+            });
+        }
+
         applyModeUi(BabyPreferences.isBabyMode(this), false);
     }
 

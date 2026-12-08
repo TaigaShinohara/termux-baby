@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Command list. To add one: add the category name to baby_cmdref_categories
+         and its items to the array with the same index. One line = "command|description". -->
+    <string name="baby_cmdref_button_cd">Open command list</string>
+    <string name="baby_cmdref_title">Command list</string>
+    <string name="baby_cmdref_hint">Tap a command to copy it, then paste it into the terminal.</string>
+    <string name="baby_cmdref_copied">Copied</string>
+
+    <string-array name="baby_cmdref_categories">
+        <item>Look around</item>
+        <item>Create and delete</item>
+        <item>View and edit files</item>
+        <item>Packages</item>
+        <item>Git</item>
+        <item>AI and dev tools</item>
+    </string-array>
+
+    <string-array name="baby_cmdref_cat_0">
+        <item>ls|List the current folder</item>
+        <item>ls -la|List everything, including hidden files</item>
+        <item>pwd|Show where you are</item>
+        <item>cd FOLDER|Move into a folder</item>
+        <item>cd ..|Go up one folder</item>
+        <item>cd ~|Go to the home folder</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_1">
+        <item>mkdir FOLDER|Make a folder</item>
+        <item>touch FILE|Make an empty file</item>
+        <item>cp FROM TO|Copy a file</item>
+        <item>mv FROM TO|Move or rename a file</item>
+        <item>rm FILE|Delete a file (cannot be undone)</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_2">
+        <item>cat FILE|Show a file\'s contents</item>
+        <item>nano FILE|Edit a file (save: Ctrl+O, quit: Ctrl+X)</item>
+        <item>clear|Clear the screen</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_3">
+        <item>pkg update|Refresh the package list</item>
+        <item>pkg install NAME|Install an app or tool</item>
+        <item>pkg upgrade|Update everything installed</item>
+        <item>pkg search WORD|Search for packages</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_4">
+        <item>git clone URL|Copy a project from the internet</item>
+        <item>git status|See what changed</item>
+        <item>git add .|Stage all changes</item>
+        <item>git commit -m \"note\"|Record the changes</item>
+        <item>git push|Send commits online</item>
+        <item>git pull|Get the latest online</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_5">
+        <item>claude|Start Claude Code (AI assistant)</item>
+        <item>pkg install nodejs|Install Node.js (needed for claude)</item>
+        <item>pkg install python|Install Python</item>
+        <item>python FILE.py|Run a Python program</item>
+    </string-array>
+</resources>
