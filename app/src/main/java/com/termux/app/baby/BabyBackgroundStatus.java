@@ -26,6 +26,19 @@ public final class BabyBackgroundStatus {
     /** Minimum gap between two notification refreshes caused by new output. */
     public static final long OUTPUT_REFRESH_MIN_INTERVAL_MS = 2000L;
 
+    /** Completion notifications use ids in [BASE, BASE + COUNT). */
+    public static final int DONE_NOTIFICATION_ID_BASE = 41000;
+    public static final int DONE_NOTIFICATION_ID_COUNT = 1000;
+
+    /** Notification id for a finished run's completion notification. */
+    public static int doneNotificationId(long runId) {
+        return DONE_NOTIFICATION_ID_BASE + (int) (runId % DONE_NOTIFICATION_ID_COUNT);
+    }
+
+    public static boolean isDoneNotificationId(int id) {
+        return id >= DONE_NOTIFICATION_ID_BASE && id < DONE_NOTIFICATION_ID_BASE + DONE_NOTIFICATION_ID_COUNT;
+    }
+
     private BabyBackgroundStatus() {
     }
 

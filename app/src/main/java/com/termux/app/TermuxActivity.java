@@ -199,6 +199,26 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return sIsAppVisible;
     }
 
+    /** The user is back in the app, so "task finished" notifications are no longer needed. */
+    private void clearBabyDoneNotifications() {
+        try {
+            android.app.NotificationManager nm =
+                (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications()) {
+                    if (com.termux.app.baby.BabyBackgroundStatus.isDoneNotificationId(n.getId())) nm.cancel(n.getId());
+                }
+            } else {
+                for (int i = 0; i < com.termux.app.baby.BabyBackgroundStatus.DONE_NOTIFICATION_ID_COUNT; i++) {
+                    nm.cancel(com.termux.app.baby.BabyBackgroundStatus.DONE_NOTIFICATION_ID_BASE + i);
+                }
+            }
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not clear Baby completion notifications", t);
+        }
+    }
+
     /**
      * If onResume() was called after onCreate().
      */
@@ -440,6 +460,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         mIsVisible = true;
         sIsAppVisible = true;
+        clearBabyDoneNotifications();
 
         // The chip pulse animators were stopped in onStop; rebuild the bar so
         // live chips pulse again.
