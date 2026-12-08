@@ -158,6 +158,14 @@
     <string name="baby_session_close_run_message">"%1$s" is still running and will be stopped.</string>
     <string name="baby_session_close_button">Close</string>
     <string name="baby_session_bar_current">Showing</string>
+    <!-- Session load meter (how heavy each session is) -->
+    <string name="baby_load_idle">Idle</string>
+    <string name="baby_load_low">Light</string>
+    <string name="baby_load_medium">Moderate</string>
+    <string name="baby_load_high">Heavy</string>
+    <string name="baby_load_percent">%1$d%%</string>
+    <string name="baby_load_a11y">Load: %1$s</string>
+    <string name="baby_load_detail">Load: %1$s (CPU %2$d%%, memory %3$s, %4$d processes)</string>
 
     <string name="baby_tool_python_name">Python</string>
     <string name="baby_tool_python_desc">Friendly language for learning coding &amp; scripts</string>
