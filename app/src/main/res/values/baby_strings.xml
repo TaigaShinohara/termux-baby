@@ -322,6 +322,9 @@
     <string name="baby_keepalive_enable">Turn on</string>
     <string name="baby_keepalive_later">Not now</string>
     <string name="baby_keepalive_failed">Could not turn it on.</string>
+    <string name="baby_pref_agent_enter_newline_title">Enter inserts a new line in AI agents</string>
+    <string name="baby_pref_agent_enter_newline_summary">While an AI agent (Claude Code, Gemini, Antigravity) is running, the on-screen Enter key adds a new line so long prompts are easy to write. Tap SHIFT, then Enter to send.</string>
+    <string name="baby_agent_enter_newline_hint">Enter adds a new line here. To send: tap SHIFT, then Enter.</string>
 
     <!-- Attach a picture or file to the agent running in the terminal -->
     <string name="baby_attach_cd">Attach a picture or file</string>

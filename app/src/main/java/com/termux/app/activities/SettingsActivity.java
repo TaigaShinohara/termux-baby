@@ -121,6 +121,18 @@ public class SettingsActivity extends AppCompatActivity {
                 });
             }
 
+            SwitchPreferenceCompat agentEnterPref = findPreference("baby_agent_enter_newline");
+            if (agentEnterPref != null) {
+                agentEnterPref.setChecked(BabyPreferences.isAgentEnterNewline(context));
+                agentEnterPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (newValue instanceof Boolean) {
+                        BabyPreferences.setAgentEnterNewline(context, (Boolean) newValue);
+                        agentEnterPref.setChecked((Boolean) newValue);
+                    }
+                    return false;
+                });
+            }
+
             SwitchPreferenceCompat dangerConfirmPref = findPreference("baby_danger_confirm");
             if (dangerConfirmPref != null) {
                 dangerConfirmPref.setChecked(BabyPreferences.isDangerConfirmEnabled(context));

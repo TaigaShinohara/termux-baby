@@ -46,7 +46,7 @@ public class BabyAgentResumeTest {
 
     @Test
     public void agy_usesContinueFlag_notAnUnconfirmedPicker() {
-        assertEquals("agy -c\n", commands(BabyActionCatalog.AGENT_AGY));
+        assertEquals(BabyActionCatalog.AGY_LAUNCH_COMMAND + " -c\n", commands(BabyActionCatalog.AGENT_AGY));
     }
 
     @Test
