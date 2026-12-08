@@ -206,7 +206,8 @@ public final class BabyRunSessionRegistry {
             for (BabyRunSession session : sessions) {
                 if (session == waiting) break;
                 BabyRunSession.State state = session.getState();
-                if (state == BabyRunSession.State.RUNNING || state == BabyRunSession.State.STOPPING) {
+                if ((state == BabyRunSession.State.RUNNING || state == BabyRunSession.State.STOPPING)
+                    && !BabyInterruptedRunStore.runsBesideQueue(session.command)) {
                     return session;
                 }
             }

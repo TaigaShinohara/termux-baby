@@ -90,6 +90,8 @@ final class BabyDangerPrecheck {
         final String sep;
         final List<W> words = new ArrayList<>();
         boolean hasTarget;
+        /** An overwriting (not appending) redirect points at a real file. */
+        boolean overwrites;
 
         Cmd(String sep) {
             this.sep = sep;
@@ -112,7 +114,7 @@ final class BabyDangerPrecheck {
         int i;
         final Lexed out = new Lexed();
         final StringBuilder v = new StringBuilder();
-        boolean started, live, unq, redirPending;
+        boolean started, live, unq, redirPending, redirOverwrites;
         Cmd cur = new Cmd("");
 
         Lexer(String s) {
@@ -125,6 +127,7 @@ final class BabyDangerPrecheck {
             if (redirPending) {
                 redirPending = false;
                 cur.hasTarget = true; // a redirect target is a file name, not a command word
+                if (redirOverwrites && isRealFile(v.toString())) cur.overwrites = true;
             } else {
                 cur.words.add(new W(v.toString(), live, unq));
             }
@@ -213,7 +216,8 @@ final class BabyDangerPrecheck {
                             // &> and &>> redirect both streams
                             endWord();
                             redirPending = true;
-                            i += (i + 2 < n && s.charAt(i + 2) == '>') ? 3 : 2;
+                            redirOverwrites = !(i + 2 < n && s.charAt(i + 2) == '>');
+                            i += redirOverwrites ? 2 : 3;
                         } else {
                             endCmd("&");
                             i++;
@@ -276,7 +280,12 @@ final class BabyDangerPrecheck {
                 else if (c == '<' && (d == '&' || d == '>')) j++;
             }
             redirPending = true;
+            redirOverwrites = c == '>' && !(i + 1 < n && s.charAt(i + 1) == '>');
             i = j;
+        }
+
+        private static boolean isRealFile(String target) {
+            return !target.startsWith("/dev/") && !target.matches("[0-9]+|-");
         }
 
         void readDouble() {
@@ -575,6 +584,7 @@ final class BabyDangerPrecheck {
             if (riskyAssignment(w.get(idx).v)) return UNCHECKABLE;
             idx++;
         }
+        if (c.overwrites && writesNothing(w.subList(idx, n))) return "> (empties a file)";
         if (idx >= n) return null;
         boolean stageLine = c.sep.equals("|") || c.sep.equals("|&");
         W head = w.get(idx);
@@ -622,6 +632,21 @@ final class BabyDangerPrecheck {
     // ---------------------------------------------------------------------------------------
     // Assignments
     // ---------------------------------------------------------------------------------------
+
+    /** Commands whose output is empty, so overwriting a file with it only wipes the file. */
+    private static boolean writesNothing(@NonNull List<W> words) {
+        if (words.isEmpty()) return true;
+        String name = words.get(0).v;
+        List<String> args = new ArrayList<>();
+        for (W a : words.subList(1, words.size())) args.add(a.v);
+        if (name.equals(":") || name.equals("true")) return true;
+        if (name.equals("cat")) return args.size() == 1 && args.get(0).equals("/dev/null");
+        if (name.equals("echo")) {
+            for (String a : args) if (!a.isEmpty() && !a.equals("-n")) return false;
+            return true;
+        }
+        return name.equals("printf") && args.size() == 1 && args.get(0).isEmpty();
+    }
 
     private static final Set<String> RISKY_VARS = set("HOME", "CDPATH", "IFS", "ENV", "BASH_ENV",
         "PS1", "PS2", "PS4", "PROMPT_COMMAND", "SHELLOPTS", "BASHOPTS", "GLOBIGNORE", "VIMINIT",
@@ -784,7 +809,7 @@ final class BabyDangerPrecheck {
         "tail", "less", "more", "sort", "uniq", "wc", "cut", "tr", "nl", "column", "cat", "tee",
         "jq", "sed");
     private static final Set<String> OPTION_SENSITIVE = set("tar", "sort", "man", "ssh", "scp",
-        "sftp", "rsync", "bsdtar", "find", "sed", "gsed", "awk", "gawk", "mawk", "nawk", "rg");
+        "sftp", "rsync", "bsdtar", "find", "sed", "gsed", "awk", "gawk", "mawk", "nawk", "rg", "split");
     private static final Set<String> SUBSCRIPT_BUILTINS = set("let", "declare", "typeset", "local",
         "read", "printf", "readonly", "export", "unset", "test", "mapfile", "readarray");
 
@@ -858,6 +883,8 @@ final class BabyDangerPrecheck {
                 return tarCheck(args);
             case "sort":
                 return longOptionPrefix(args, 2, "compress-prog") ? OPTION_CODE : null;
+            case "split":
+                return longOptionPrefix(args, 1, "filter") ? OPTION_CODE : null;
             case "man":
                 return manCheck(args);
             case "ssh":
@@ -870,8 +897,10 @@ final class BabyDangerPrecheck {
             case "cp":
             case "mv":
             case "ln":
-            case "install":
-                return targetDirectoryCheck(args);
+            case "install": {
+                String lost = devNullLoss(lname, args);
+                return lost != null ? lost : targetDirectoryCheck(args);
+            }
             case "sed":
             case "gsed":
                 return sedCheck(args, false);
@@ -1895,6 +1924,7 @@ final class BabyDangerPrecheck {
         for (W a : rest) {
             if (REMOTE_HELPER.matcher(a.v).matches()) return OPTION_CODE; // ext::sh -c ...
         }
+        if (gitDiscards(sub, rest)) return "git " + sub;
         switch (sub) {
             case "config":
                 return gitConfigCheck(rest);
@@ -1928,6 +1958,95 @@ final class BabyDangerPrecheck {
             default:
                 return null;
         }
+    }
+
+    /**
+     * True when this git subcommand throws away work (files, commits, branches or stashes).
+     * Called after the global options are skipped, so {@code git -C dir reset --hard} is seen,
+     * and on the words as written, because {@code branch -d} and {@code -D} differ.
+     */
+    private static boolean gitDiscards(@NonNull String sub, @NonNull List<W> args) {
+        List<String> pos = new ArrayList<>();
+        for (W a : args) if (!a.v.startsWith("-")) pos.add(a.v);
+        switch (sub) {
+            case "clean":
+            case "gc":
+            case "prune":
+            case "filter-branch":
+                return true;
+            case "reset":
+                return longOptionPrefix(args, 2, "hard");
+            case "push":
+                if (shortFlag(args, "fd") || longOptionPrefix(args, 3, "force", "force-with-lease",
+                    "delete", "mirror", "prune")) {
+                    return true;
+                }
+                for (String p : pos) if (p.startsWith("+") || p.startsWith(":")) return true;
+                return false;
+            case "checkout":
+                if (shortFlag(args, "fB") || longOptionPrefix(args, 3, "force", "ours", "theirs")) {
+                    return true;
+                }
+                // One named file is everyday work; the whole tree or several paths ask.
+                for (String p : pos) if (isWholeTree(p)) return true;
+                // checkout COMMIT PATH; with -b the second word is only the start point.
+                return pos.size() >= 2 && !shortFlag(args, "b") && !longOptionPrefix(args, 5, "orphan");
+            case "restore":
+                // Unstaging is harmless, and one named file is treated like "checkout -- file".
+                boolean staged = shortFlag(args, "S") || longOptionPrefix(args, 3, "staged");
+                if (staged && !shortFlag(args, "W") && !longOptionPrefix(args, 4, "worktree")) {
+                    return false;
+                }
+                for (String p : pos) if (isWholeTree(p)) return true;
+                return pos.size() >= 2;
+            case "switch":
+                return shortFlag(args, "fC")
+                    || longOptionPrefix(args, 3, "force", "force-create", "discard-changes");
+            case "stash":
+                return !pos.isEmpty() && (pos.get(0).equals("drop") || pos.get(0).equals("clear"));
+            case "branch":
+                return shortFlag(args, "DMCf") || longOptionPrefix(args, 3, "force");
+            case "reflog":
+                return !pos.isEmpty() && (pos.get(0).equals("expire") || pos.get(0).equals("delete"));
+            case "update-ref":
+                return shortFlag(args, "d");
+            case "worktree":
+                return !pos.isEmpty() && pos.get(0).equals("remove")
+                    && (shortFlag(args, "f") || longOptionPrefix(args, 3, "force"));
+            case "rm":
+                return shortFlag(args, "rf") || longOptionPrefix(args, 3, "force");
+            default:
+                return false;
+        }
+    }
+
+    /** True when a short option group (such as -uf) holds one of the letters. */
+    private static boolean shortFlag(@NonNull List<W> args, @NonNull String letters) {
+        for (W a : args) {
+            String v = a.v;
+            if (v.equals("--")) break;
+            if (v.length() < 2 || v.charAt(0) != '-' || v.charAt(1) == '-') continue;
+            for (int k = 1; k < v.length(); k++) {
+                if (letters.indexOf(v.charAt(k)) >= 0) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isWholeTree(@NonNull String path) {
+        return path.equals(".") || path.equals("./") || path.equals(":/") || path.indexOf('*') >= 0;
+    }
+
+    /** Moving a file to /dev/null deletes it; copying /dev/null over a file empties it. */
+    @Nullable
+    private static String devNullLoss(@NonNull String name, @NonNull List<W> args) {
+        List<String> pos = new ArrayList<>();
+        for (W a : args) if (!a.v.startsWith("-")) pos.add(a.v);
+        if (pos.size() < 2) return null;
+        boolean toNull = pos.get(pos.size() - 1).equals("/dev/null");
+        if (name.equals("mv")) return toNull ? "mv ... /dev/null" : null;
+        if (name.equals("ln") || toNull) return null;
+        return pos.subList(0, pos.size() - 1).contains("/dev/null") ? name + " /dev/null" : null;
     }
 
     @Nullable

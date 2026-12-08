@@ -599,9 +599,14 @@ public final class BabyActionCatalog {
                 R.string.baby_agent_claude_desc,
                 R.drawable.ic_baby_sparkle,
                 "claude",
-                npmAgentSetup(" ripgrep") + " && npm install -g @anthropic-ai/claude-code",
-                // Prefer the Termux ripgrep package over the bundled glibc binary.
-                "USE_BUILTIN_RIPGREP=0 claude"
+                // Pinned: 2.1.113 and later ship native binaries only, with none for
+                // Android. 2.1.112 is the last release that runs on Node (cli.js).
+                npmAgentSetup(" ripgrep") + " && npm install -g @anthropic-ai/claude-code@2.1.112"
+                    + " && { claude --version || { echo 'Claude Code was installed but does not start.';"
+                    + " exit 1; }; }",
+                // Prefer the Termux ripgrep package over the bundled glibc binary, and keep
+                // the auto-updater from replacing the pinned release with one that cannot run.
+                "DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0 claude"
             ),
             new AgentSpec(
                 AGENT_GEMINI,

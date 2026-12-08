@@ -83,7 +83,7 @@ public class BabyAgentCatalogTest {
         BabyActionCatalog.AgentSpec claude = byId(BabyActionCatalog.AGENT_CLAUDE);
         assertEquals("claude", claude.binaryName);
         assertTrue(claude.installCommand.contains("nodejs-lts"));
-        assertTrue(claude.installCommand.contains("npm install -g @anthropic-ai/claude-code"));
+        assertTrue(claude.installCommand.contains("npm install -g @anthropic-ai/claude-code@2.1.112"));
         assertTrue(claude.installCommand.contains("ripgrep"));
         assertTrue(claude.launchCommand.contains("USE_BUILTIN_RIPGREP=0"));
         assertTrue(claude.launchCommand.contains("claude"));
