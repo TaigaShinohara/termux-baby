@@ -315,4 +315,9 @@
     <string name="baby_onboarding_try_running">Running…</string>
     <string name="baby_onboarding_try_done">That is what running a command means. Home works the same way.</string>
     <string name="baby_onboarding_try_python_next">Python itself installs in one tap from "Install tools" on Home. Here, just feel one command run.</string>
+    <string name="baby_keepalive_title">Keep working with the screen off?</string>
+    <string name="baby_keepalive_message">Long jobs like Claude Code can stall when the screen turns off. Turn on "keep awake" to keep them running (it uses more battery; you can turn it off from the notification). You may also be asked to allow background use.</string>
+    <string name="baby_keepalive_enable">Turn on</string>
+    <string name="baby_keepalive_later">Not now</string>
+    <string name="baby_keepalive_failed">Could not turn it on.</string>
 </resources>

@@ -1664,6 +1664,33 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             shell.getAbsolutePath(), command,
             TermuxConstants.TERMUX_HOME_DIR.getAbsolutePath());
         refreshSessionBar();
+        maybeOfferKeepAlive();
+    }
+
+    /**
+     * A command started from Easy Home runs in a terminal session, which (unlike
+     * Easy runs) holds no wake lock: with the screen off the device can sleep
+     * and stall a long job such as Claude Code. Offered once, never forced.
+     */
+    private void maybeOfferKeepAlive() {
+        if (isFinishing() || isDestroyed() || BabyPreferences.isKeepAliveOffered(this)) return;
+        BabyPreferences.setKeepAliveOffered(this, true);
+        showTrackedDialog(new AlertDialog.Builder(this)
+            .setTitle(R.string.baby_keepalive_title)
+            .setMessage(R.string.baby_keepalive_message)
+            .setNegativeButton(R.string.baby_keepalive_later, null)
+            .setPositiveButton(R.string.baby_keepalive_enable, (dialog, which) -> {
+                try {
+                    startService(new Intent(this, TermuxService.class)
+                        .setAction(TermuxConstants.TERMUX_APP.TERMUX_SERVICE.ACTION_WAKE_LOCK));
+                    if (!PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
+                        PermissionUtils.requestDisableBatteryOptimizations(this);
+                    }
+                } catch (Exception e) {
+                    showToast(getString(R.string.baby_keepalive_failed), true);
+                }
+            })
+            .create());
     }
 
     /** Runs a command queued by {@link #switchToProMode} once the service is bound. */

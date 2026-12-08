@@ -309,4 +309,9 @@
     <string name="baby_onboarding_try_running">動かしています…</string>
     <string name="baby_onboarding_try_done">これが「コマンドを実行する」ということです。ホームでも同じ流れで進みます。</string>
     <string name="baby_onboarding_try_python_next">Python本体は、ホームの「ツールを入れる」から1タップで入ります。ここではまず、コマンドが動く感じを1回体験してみましょう。</string>
+    <string name="baby_keepalive_title">画面を消しても動かし続けますか？</string>
+    <string name="baby_keepalive_message">Claude Code などの長い作業は、画面が消えると止まることがあります。「スリープさせない」をオンにすると動き続けます（電池を多く使います。通知からいつでも解除できます）。あわせて「バックグラウンドでの動作」の許可を求められることがあります。</string>
+    <string name="baby_keepalive_enable">オンにする</string>
+    <string name="baby_keepalive_later">あとで</string>
+    <string name="baby_keepalive_failed">オンにできませんでした。</string>
 </resources>
