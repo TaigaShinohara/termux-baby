@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- コマンド一覧。追加するときは、カテゴリ名を baby_cmdref_categories に、
+         中身を同じ順番の配列に足す。1行 = 「コマンド|説明」。 -->
+    <string name="baby_cmdref_button_cd">コマンド一覧を開く</string>
+    <string name="baby_cmdref_title">コマンド一覧</string>
+    <string name="baby_cmdref_hint">タップするとコピーできます。ターミナルに貼り付けて使います。</string>
+    <string name="baby_cmdref_copied">コピーしました</string>
+
+    <string-array name="baby_cmdref_categories">
+        <item>フォルダ・ファイルを見る</item>
+        <item>ファイルを作る・消す</item>
+        <item>ファイルの中身を見る・編集する</item>
+        <item>パッケージ（アプリ）の管理</item>
+        <item>Git（バージョン管理）</item>
+        <item>AI・開発ツール</item>
+    </string-array>
+
+    <string-array name="baby_cmdref_cat_0">
+        <item>ls|いまのフォルダの中身を表示する</item>
+        <item>ls -la|隠しファイルも含めて詳しく表示する</item>
+        <item>pwd|いま自分がいる場所（フォルダ）を表示する</item>
+        <item>cd フォルダ名|別のフォルダへ移動する</item>
+        <item>cd ..|ひとつ上のフォルダへ戻る</item>
+        <item>cd ~|ホームフォルダへ戻る</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_1">
+        <item>mkdir フォルダ名|新しいフォルダを作る</item>
+        <item>touch ファイル名|空のファイルを作る</item>
+        <item>cp 元 先|ファイルをコピーする</item>
+        <item>mv 元 先|ファイルを移動する・名前を変える</item>
+        <item>rm ファイル名|ファイルを消す（元に戻せないので注意）</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_2">
+        <item>cat ファイル名|ファイルの中身を表示する</item>
+        <item>nano ファイル名|ファイルを編集する（保存は Ctrl+O、終了は Ctrl+X）</item>
+        <item>clear|画面をきれいにする</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_3">
+        <item>pkg update|インストール一覧を最新にする</item>
+        <item>pkg install パッケージ名|アプリやツールをインストールする</item>
+        <item>pkg upgrade|入っているものを最新版にする</item>
+        <item>pkg search 検索語|入れられるものを探す</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_4">
+        <item>git clone URL|ネット上のプロジェクトをコピーしてくる</item>
+        <item>git status|変更されたファイルを確認する</item>
+        <item>git add .|変更をすべて保存の対象にする</item>
+        <item>git commit -m \"メモ\"|変更を記録する</item>
+        <item>git push|記録をネット上に送る</item>
+        <item>git pull|ネット上の最新を取り込む</item>
+    </string-array>
+    <string-array name="baby_cmdref_cat_5">
+        <item>claude|Claude Code（AIアシスタント）を起動する</item>
+        <item>pkg install nodejs|Node.js を入れる（claude の準備に必要）</item>
+        <item>pkg install python|Python を入れる</item>
+        <item>python ファイル名.py|Python のプログラムを実行する</item>
+    </string-array>
+</resources>
