@@ -74,9 +74,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     private static final String LOG_TAG = "TermuxTerminalViewClient";
 
+    /** Names a session after its first command (see BabySessionAutoNamer). */
+    private final com.termux.app.baby.BabySessionAutoNamer mAutoNamer;
+
     public TermuxTerminalViewClient(TermuxActivity activity, TermuxTerminalSessionActivityClient termuxTerminalSessionActivityClient) {
         this.mActivity = activity;
         this.mTermuxTerminalSessionActivityClient = termuxTerminalSessionActivityClient;
+        this.mAutoNamer = new com.termux.app.baby.BabySessionAutoNamer(new com.termux.app.baby.BabySessionAutoNamer.Host() {
+            @androidx.annotation.NonNull
+            @Override
+            public Context getContext() {
+                return mActivity.getApplicationContext();
+            }
+
+            @Override
+            public void applyName(@androidx.annotation.NonNull TerminalSession session, @androidx.annotation.NonNull String name) {
+                mTermuxTerminalSessionActivityClient.applyAutoSessionName(session, name);
+            }
+        });
     }
 
     public TermuxActivity getActivity() {
@@ -255,6 +270,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (mActivity.isBabyModeActive()) return !e.isSystem();
         if (currentSession == null) return false;
 
+        if (currentSession.isRunning()) {
+            if (keyCode == KeyEvent.KEYCODE_ENTER) mAutoNamer.onEnter(currentSession);
+            else if (keyCode == KeyEvent.KEYCODE_DEL) mAutoNamer.onBackspace(currentSession);
+        }
+
         if (handleVirtualKeys(keyCode, e, true)) return true;
 
         if (keyCode == KeyEvent.KEYCODE_ENTER && !currentSession.isRunning()) {
@@ -387,6 +407,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // Typed characters (IME, hardware keyboard) never reach a terminal
         // that is hidden behind Baby Home. Returning true = handled/dropped.
         if (mActivity.isBabyModeActive()) return true;
+        if (session != null && session.isRunning()) {
+            mAutoNamer.onCodePoint(session, codePoint, ctrlDown || mVirtualControlKeyDown);
+        }
         if (mVirtualFnKeyDown) {
             int resultingKeyCode = -1;
             int resultingCodePoint = -1;

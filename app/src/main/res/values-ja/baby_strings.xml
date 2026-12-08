@@ -217,6 +217,8 @@
     <string name="baby_danger_title">危険なコマンドです</string>
     <string name="baby_danger_message">「%1$s」は危険な言葉（%2$s）を含んでいます。間違えるとファイルが消えたり、元に戻せなくなったりします。本当に実行しますか？</string>
     <string name="baby_danger_run">それでも実行</string>
+    <string name="baby_pref_auto_session_name_ai_title">AIでセッション名をつける</string>
+    <string name="baby_pref_auto_session_name_ai_summary">オンにすると、最初のコマンドをもとに、導入済みのAI（Claude Code・Gemini CLI・OpenCode）がセッション名を考えます。パスワードやキーらしき文字は伏せてから渡します。AIが使えないときは、簡単な名前をつけます</string>
     <string name="baby_pref_danger_confirm_title">危険なコマンドを実行前に確認する</string>
     <string name="baby_pref_danger_confirm_summary">オンにすると、危険な言葉を含むコマンドは実行前に必ず確認します</string>
     <string name="baby_pref_danger_patterns_title">危険な言葉リスト</string>
