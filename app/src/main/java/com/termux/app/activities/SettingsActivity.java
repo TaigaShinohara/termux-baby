@@ -145,6 +145,18 @@ public class SettingsActivity extends AppCompatActivity {
                 });
             }
 
+            SwitchPreferenceCompat autoNameAiPref = findPreference("baby_auto_session_name_ai");
+            if (autoNameAiPref != null) {
+                autoNameAiPref.setChecked(BabyPreferences.isAutoSessionNameAiEnabled(context));
+                autoNameAiPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    if (newValue instanceof Boolean) {
+                        BabyPreferences.setAutoSessionNameAiEnabled(context, (Boolean) newValue);
+                        autoNameAiPref.setChecked((Boolean) newValue);
+                    }
+                    return false;
+                });
+            }
+
             Preference dangerPatternsPref = findPreference("baby_danger_patterns");
             if (dangerPatternsPref != null) {
                 dangerPatternsPref.setOnPreferenceClickListener(preference -> {

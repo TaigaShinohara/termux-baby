@@ -37,6 +37,12 @@
             app:summary="@string/baby_pref_danger_confirm_summary"
             app:persistent="false" />
 
+        <SwitchPreferenceCompat
+            app:key="baby_auto_session_name_ai"
+            app:title="@string/baby_pref_auto_session_name_ai_title"
+            app:summary="@string/baby_pref_auto_session_name_ai_summary"
+            app:persistent="false" />
+
         <Preference
             app:key="baby_danger_patterns"
             app:title="@string/baby_pref_danger_patterns_title"

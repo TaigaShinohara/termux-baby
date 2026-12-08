@@ -191,6 +191,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean mIsVisible;
 
     /**
+     * Process-wide copy of {@link #mIsVisible} (between onStart and onStop), so the service
+     * can tell whether the user is looking at the app when a background run finishes.
+     */
+    private static volatile boolean sIsAppVisible;
+
+    public static boolean isAppVisible() {
+        return sIsAppVisible;
+    }
+
+    /**
      * If onResume() was called after onCreate().
      */
     private boolean mIsOnResumeAfterOnCreate = false;
@@ -430,6 +440,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         mIsVisible = true;
+        sIsAppVisible = true;
 
         // The chip pulse animators were stopped in onStop; rebuild the bar so
         // live chips pulse again.
@@ -520,6 +531,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         mIsVisible = false;
+        sIsAppVisible = false;
 
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onStop();

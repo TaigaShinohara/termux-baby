@@ -217,6 +217,8 @@
     <string name="baby_danger_title">Dangerous command</string>
     <string name="baby_danger_message">\"%1$s\" contains a dangerous word (%2$s). A mistake could delete files or be impossible to undo. Run it anyway?</string>
     <string name="baby_danger_run">Run anyway</string>
+    <string name="baby_pref_auto_session_name_ai_title">Name sessions with AI</string>
+    <string name="baby_pref_auto_session_name_ai_summary">When on, an installed AI (Claude Code, Gemini CLI, OpenCode) suggests a session name from your first command. Passwords and keys are masked first. If no AI is available, a simple name is used instead</string>
     <string name="baby_pref_danger_confirm_title">Ask before running dangerous commands</string>
     <string name="baby_pref_danger_confirm_summary">When on, commands containing a dangerous word always ask before running</string>
     <string name="baby_pref_danger_patterns_title">Dangerous word list</string>

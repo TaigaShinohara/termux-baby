@@ -71,6 +71,16 @@
     <string name="notification_action_exit">終了</string>
     <string name="notification_action_wake_lock">スリープ防止ON</string>
     <string name="notification_action_wake_unlock">スリープ防止OFF</string>
+    <!-- Baby バックグラウンド状態の通知 -->
+    <string name="baby_bg_channel_idle">Termux（待機中）</string>
+    <string name="baby_bg_channel_done">作業の完了</string>
+    <string name="baby_bg_working_title">バックグラウンドで作業中</string>
+    <string name="baby_bg_working_one">実行中: %1$s</string>
+    <string name="baby_bg_working_many">%1$d件を実行中 · %2$s</string>
+    <string name="baby_bg_done_title">作業が完了しました</string>
+    <string name="baby_bg_failed_title">作業がうまくいきませんでした</string>
+    <string name="baby_bg_done_text">「%1$s」が終わりました。タップして結果を見る</string>
+    <string name="baby_bg_failed_text">「%1$s」でエラーが出ました。タップして理由を見る</string>
 
     <!-- Termux File Receiver -->
     <string name="title_file_received">~/downloads/ にファイルを保存</string>
