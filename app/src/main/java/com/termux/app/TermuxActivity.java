@@ -242,6 +242,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean mIsBabyModeActive = false;
 
     /** Guards against re-entrant rebuilds (pruning notifies the list, which refreshes the bar). */
+    private View mBabyChatListButton;
     private boolean mIsRefreshingSessionBar;
 
     /** Chip dot animators of the CURRENT chips, cancelled on rebuild and onStop. */
@@ -1012,7 +1013,37 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             });
         }
 
+        mBabyChatListButton = findViewById(R.id.baby_chat_list_button);
+        if (mBabyChatListButton != null) {
+            mBabyChatListButton.setOnClickListener(v -> {
+                if (isFinishing() || isDestroyed()) return;
+                com.termux.app.baby.BabyActionCatalog.AgentSpec agent = getRunningAgent();
+                if (agent == null) return;
+                new com.termux.app.baby.BabyChatListSheet(this, agent,
+                    command -> switchToProMode(command)).show();
+            });
+        }
+
         applyModeUi(BabyPreferences.isBabyMode(this), false);
+    }
+
+    /** The CLI agent running in the terminal tab on screen (Pro mode), or null. */
+    @Nullable
+    private com.termux.app.baby.BabyActionCatalog.AgentSpec getRunningAgent() {
+        if (mIsBabyModeActive || mTermuxService == null) return null;
+        TerminalSession current = getCurrentSession();
+        if (current == null || !current.isRunning()) return null;
+        TermuxSession ts = mTermuxService.getTermuxSessionForTerminalSession(current);
+        if (ts == null) return null;
+        String[] args = ts.getExecutionCommand().arguments;
+        if (args == null || args.length < 2) return null;
+        return com.termux.app.baby.BabyAgentResume.detectAgent(args[1]);
+    }
+
+    /** The chat list button shows only while an agent is running on screen. */
+    private void updateChatListButton() {
+        if (mBabyChatListButton == null) return;
+        mBabyChatListButton.setVisibility(getRunningAgent() != null ? View.VISIBLE : View.GONE);
     }
 
     /** Shows a dialog that is dismissed with the activity (no leaked window). */
@@ -1437,6 +1468,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void refreshSessionBarInternal() {
+        updateChatListButton();
         if (mBabyModeController != null) {
             // Finished sessions the user already saw (e.g. watched to
             // completion in the runner sheet) leave the bar here.
@@ -1864,6 +1896,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private void applyModeUi(boolean babyMode, boolean restoreSoftKeyboard) {
         mIsBabyModeActive = babyMode;
+        updateChatListButton();
         DrawerLayout drawer = getDrawer();
         ViewPager toolbarPager = getTerminalToolbarViewPager();
 

@@ -97,6 +97,17 @@
             app:tint="@color/baby_text_secondary" />
 
         <ImageButton
+            android:id="@+id/baby_chat_list_button"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/baby_chatlist_button_cd"
+            android:padding="10dp"
+            android:src="@drawable/ic_baby_rerun"
+            android:visibility="gone"
+            app:tint="@color/baby_text_secondary" />
+
+        <ImageButton
             android:id="@+id/baby_settings_button"
             android:layout_width="44dp"
             android:layout_height="44dp"
