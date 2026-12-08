@@ -40,7 +40,9 @@ public final class BabyPreferences {
     private static final String KEY_CUSTOM_COMMANDS_BACKUP_OLDER = "custom_commands_corrupt_backup_older";
     /** Last JSON that was written successfully, used when the live copy breaks. */
     private static final String KEY_CUSTOM_COMMANDS_LAST_GOOD = "custom_commands_last_good";
+    private static final String KEY_AGENT_ENTER_NEWLINE = "agent_enter_newline";
     private static final String KEY_DANGER_CONFIRM_ENABLED = "danger_confirm_enabled";
+    private static final String KEY_AUTO_SESSION_NAME_AI = "auto_session_name_ai";
     private static final String KEY_DANGER_PATTERNS = "danger_patterns";
     private static final String KEY_RUN_COUNT_PREFIX = "run_count_";
     private static final String KEY_LAST_RESULT_PREFIX = "last_result_";
@@ -524,8 +526,32 @@ public final class BabyPreferences {
     }
 
     /** Whether dangerous commands ask for confirmation before running. Defaults to on. */
+    /**
+     * While an agent CLI is running, soft-keyboard Enter inserts a newline (SHIFT + Enter sends).
+     * Default on; see {@link BabyAgentInput}.
+     */
+    public static boolean isAgentEnterNewline(@NonNull Context context) {
+        return getPrefs(context).getBoolean(KEY_AGENT_ENTER_NEWLINE, true);
+    }
+
+    public static void setAgentEnterNewline(@NonNull Context context, boolean enabled) {
+        getPrefs(context).edit().putBoolean(KEY_AGENT_ENTER_NEWLINE, enabled).commit();
+    }
+
     public static boolean isDangerConfirmEnabled(@NonNull Context context) {
         return getPrefs(context).getBoolean(KEY_DANGER_CONFIRM_ENABLED, true);
+    }
+
+    /**
+     * Whether an installed AI CLI may suggest a session name from the (secret-masked)
+     * first command. Defaults to on; the offline name is used either way.
+     */
+    public static boolean isAutoSessionNameAiEnabled(@NonNull Context context) {
+        return getPrefs(context).getBoolean(KEY_AUTO_SESSION_NAME_AI, true);
+    }
+
+    public static void setAutoSessionNameAiEnabled(@NonNull Context context, boolean enabled) {
+        getPrefs(context).edit().putBoolean(KEY_AUTO_SESSION_NAME_AI, enabled).commit();
     }
 
     public static void setDangerConfirmEnabled(@NonNull Context context, boolean enabled) {

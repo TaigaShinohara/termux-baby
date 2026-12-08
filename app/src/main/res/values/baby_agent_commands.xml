@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Commands of each CLI agent, shown at the top of the command list while that
+         agent is running. Array name = baby_agent_cmds_<agent id>; one line = "command|description".
+         Only commands confirmed in the official docs are listed. Not listed on purpose:
+           - opencode (id "opencode"): docs (opencode.ai) could not be read when this was written.
+           - Antigravity (id "agy"): no official CLI command reference could be read.
+         Add baby_agent_cmds_opencode / baby_agent_cmds_agy once they are checked. -->
+    <string name="baby_cmdref_agent_header">%1$s commands</string>
+    <string name="baby_cmdref_agent_claude_name">Claude Code</string>
+    <string name="baby_cmdref_agent_gemini_name">Gemini CLI</string>
+
+    <!-- Claude Code: code.claude.com/docs/en/commands and /cli-reference -->
+    <string-array name="baby_agent_cmds_claude">
+        <item>/help|Show help and the list of commands</item>
+        <item>/resume|Go back to an earlier conversation</item>
+        <item>/clear|Start fresh on a new task</item>
+        <item>/compact|Summarize the conversation to free up space</item>
+        <item>/context|See what is filling the context window</item>
+        <item>/model|Switch the model</item>
+        <item>/plan|Switch to plan mode before a big change</item>
+        <item>/permissions|Set which actions are allowed</item>
+        <item>/rewind|Roll code and conversation back to a checkpoint</item>
+        <item>/init|Generate a starter CLAUDE.md for this project</item>
+        <item>/memory|Edit Claude\'s memory files</item>
+        <item>/mcp|Manage MCP servers</item>
+        <item>/doctor|Check the install and settings</item>
+        <item>/usage|Show usage and cost</item>
+        <item>/exit|Quit</item>
+        <item>claude --continue|Start Claude and pick up the latest conversation</item>
+        <item>claude --resume|Start Claude and choose a past conversation</item>
+        <item>claude --model MODEL|Start with a chosen model</item>
+    </string-array>
+
+    <!-- Gemini CLI: google-gemini/gemini-cli docs/reference/commands.md and docs/cli/cli-reference.md -->
+    <string-array name="baby_agent_cmds_gemini">
+        <item>/help|Show help and the list of commands</item>
+        <item>/resume|Browse and resume earlier sessions</item>
+        <item>/clear|Clear the conversation and start a new session</item>
+        <item>/compress|Replace the chat with a summary to save tokens</item>
+        <item>/model|Manage the model setting</item>
+        <item>/memory|Manage the memory loaded from GEMINI.md files</item>
+        <item>/plan|Switch to read-only plan mode</item>
+        <item>/permissions|Manage folder trust and other permissions</item>
+        <item>/rewind|Go back through the conversation, optionally undoing changes</item>
+        <item>/init|Generate a GEMINI.md for this project</item>
+        <item>/mcp|Manage MCP servers</item>
+        <item>/stats|Show statistics for this session</item>
+        <item>/settings|Open the settings editor</item>
+        <item>/quit|Quit</item>
+        <item>gemini --resume latest|Start Gemini and resume the latest session</item>
+        <item>gemini --model MODEL|Start with a chosen model</item>
+    </string-array>
+</resources>

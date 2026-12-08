@@ -116,7 +116,10 @@ public class BabyAgentCatalogTest {
         // The wrapper lands in $PREFIX/bin so the installed check and launch work.
         assertTrue(cmd.contains("$PREFIX/bin/agy"));
         assertTrue(cmd.contains("/root/.local/bin/agy"));
-        assertEquals("agy", agy.launchCommand);
+        // Launched through proot with --shared-tmp so attached files ($PREFIX/tmp) show up as /tmp.
+        assertEquals(BabyActionCatalog.AGY_LAUNCH_COMMAND, agy.launchCommand);
+        assertTrue(agy.launchCommand.contains("--shared-tmp"));
+        assertTrue(agy.launchCommand.endsWith("/root/.local/bin/agy"));
     }
 
     @Test

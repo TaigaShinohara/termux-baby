@@ -20,6 +20,8 @@ import android.widget.Toast;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxService;
+import com.termux.app.baby.BabyAgentInput;
+import com.termux.app.baby.BabyPreferences;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.ShareUtils;
@@ -52,6 +54,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
+import androidx.annotation.Nullable;
 import androidx.drawerlayout.widget.DrawerLayout;
 
 public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
@@ -74,9 +77,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
     private static final String LOG_TAG = "TermuxTerminalViewClient";
 
+    /** Names a session after its first command (see BabySessionAutoNamer). */
+    private final com.termux.app.baby.BabySessionAutoNamer mAutoNamer;
+
     public TermuxTerminalViewClient(TermuxActivity activity, TermuxTerminalSessionActivityClient termuxTerminalSessionActivityClient) {
         this.mActivity = activity;
         this.mTermuxTerminalSessionActivityClient = termuxTerminalSessionActivityClient;
+        this.mAutoNamer = new com.termux.app.baby.BabySessionAutoNamer(new com.termux.app.baby.BabySessionAutoNamer.Host() {
+            @androidx.annotation.NonNull
+            @Override
+            public Context getContext() {
+                return mActivity.getApplicationContext();
+            }
+
+            @Override
+            public void applyName(@androidx.annotation.NonNull TerminalSession session, @androidx.annotation.NonNull String name) {
+                mTermuxTerminalSessionActivityClient.applyAutoSessionName(session, name);
+            }
+        });
     }
 
     public TermuxActivity getActivity() {
@@ -260,7 +278,20 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (mActivity.isBabyModeActive()) return !e.isSystem();
         if (currentSession == null) return false;
 
+        if (currentSession.isRunning()) {
+            if (keyCode == KeyEvent.KEYCODE_ENTER) mAutoNamer.onEnter(currentSession);
+            else if (keyCode == KeyEvent.KEYCODE_DEL) mAutoNamer.onBackspace(currentSession);
+        }
+
         if (handleVirtualKeys(keyCode, e, true)) return true;
+
+        // Soft-keyboard Enter inside a running agent CLI (see BabyAgentInput).
+        if ((keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+            && e.getDeviceId() <= 0 // soft keyboard (-1 virtual, 0 built-in); hardware keyboards keep Enter
+            && !e.isCtrlPressed() && !e.isAltPressed() && !e.isShiftPressed()
+            && handleAgentEnter(currentSession)) {
+            return true;
+        }
 
         if (keyCode == KeyEvent.KEYCODE_ENTER && !currentSession.isRunning()) {
             // Only remove a session the service still owns: a stale or
@@ -313,6 +344,32 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
 
+
+    /**
+     * Enter pressed on the soft keyboard. In a running agent session (and when the setting is on)
+     * this writes a newline instead of Enter; with SHIFT armed in the extra keys it sends Enter.
+     *
+     * @return true if the key was handled here.
+     */
+    private boolean handleAgentEnter(@Nullable TerminalSession session) {
+        if (session == null || !BabyAgentInput.isRegistered(session.mHandle)) return false;
+        if (!session.isRunning()) {
+            BabyAgentInput.unregister(session.mHandle);
+            return false;
+        }
+        BabyAgentInput.Action action = BabyAgentInput.decideEnter(
+            BabyPreferences.isAgentEnterNewline(mActivity), true, true, readShiftKey());
+        switch (action) {
+            case NEWLINE:
+                session.write(BabyAgentInput.NEWLINE);
+                return true;
+            case SUBMIT:
+                session.write(BabyAgentInput.SUBMIT);
+                return true;
+            default:
+                return false;
+        }
+    }
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent e) {
@@ -392,6 +449,15 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // Typed characters (IME, hardware keyboard) never reach a terminal
         // that is hidden behind Baby Home. Returning true = handled/dropped.
         if (mActivity.isBabyModeActive()) return true;
+        // Keyboards that send Enter as text ('\n') arrive here as Ctrl+M (TerminalView converts
+        // '\n' to '\r' and then to Ctrl+'m'). Only a soft-keyboard Enter does that.
+        if (ctrlDown && (codePoint == 'm' || codePoint == 'M') && !mVirtualControlKeyDown
+            && handleAgentEnter(session)) {
+            return true;
+        }
+        if (session != null && session.isRunning()) {
+            mAutoNamer.onCodePoint(session, codePoint, ctrlDown || mVirtualControlKeyDown);
+        }
         if (mVirtualFnKeyDown) {
             int resultingKeyCode = -1;
             int resultingCodePoint = -1;

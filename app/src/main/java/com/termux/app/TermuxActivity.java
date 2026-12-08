@@ -41,12 +41,14 @@ import android.widget.Toast;
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.baby.BabyAction;
+import com.termux.app.baby.BabyAgentAttachment;
 import com.termux.app.baby.BabyCommandExecutor;
 import com.termux.app.baby.BabyLoadMeterView;
 import com.termux.app.baby.BabyModeController;
 import com.termux.app.baby.BabyRunSession;
 import com.termux.app.baby.BabySessionLoad;
 import com.termux.app.baby.BabyShellDefaults;
+import com.termux.app.baby.BabyAgentInput;
 import com.termux.app.baby.BabyPreferences;
 import com.termux.app.baby.onboarding.BabyOnboardingActivity;
 import com.termux.app.terminal.TermuxActivityRootView;
@@ -201,6 +203,26 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         return sIsAppVisible;
     }
 
+    /** The user is back in the app, so "task finished" notifications are no longer needed. */
+    private void clearBabyDoneNotifications() {
+        try {
+            android.app.NotificationManager nm =
+                (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications()) {
+                    if (com.termux.app.baby.BabyBackgroundStatus.isDoneNotificationId(n.getId())) nm.cancel(n.getId());
+                }
+            } else {
+                for (int i = 0; i < com.termux.app.baby.BabyBackgroundStatus.DONE_NOTIFICATION_ID_COUNT; i++) {
+                    nm.cancel(com.termux.app.baby.BabyBackgroundStatus.DONE_NOTIFICATION_ID_BASE + i);
+                }
+            }
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Could not clear Baby completion notifications", t);
+        }
+    }
+
     /**
      * If onResume() was called after onCreate().
      */
@@ -287,6 +309,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private boolean mIsBabyModeActive = false;
 
     /** Guards against re-entrant rebuilds (pruning notifies the list, which refreshes the bar). */
+    private View mBabyChatListButton;
     private boolean mIsRefreshingSessionBar;
 
     /** Chip dot animators of the CURRENT chips, cancelled on rebuild and onStop. */
@@ -337,6 +360,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     /** A Pro-mode command requested before the service was bound / bootstrap done. */
     @Nullable
     private String mPendingProCommand;
+
+    /** Agent last opened from the installer; picks the attach button's path notation. Null = plain path. */
+    @Nullable private String mAttachAgentId;
+    private View mBabyAttachButton;
+    private static final int REQUEST_CODE_PICK_ATTACHMENT = 4711;
 
     /** The intent that opened an install-in-progress activity instance. */
     @Nullable
@@ -486,6 +514,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         mIsVisible = true;
         sIsAppVisible = true;
+        clearBabyDoneNotifications();
 
         // The chip pulse animators were stopped in onStop; rebuild the bar so
         // live chips pulse again.
@@ -991,6 +1020,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 }
 
                 @Override
+                public void onAgentLaunched(@NonNull String agentId) {
+                    mAttachAgentId = agentId;
+                }
+
+                @Override
                 public void onOpenSettings() {
                     ActivityUtils.startActivity(TermuxActivity.this, new Intent(TermuxActivity.this, SettingsActivity.class));
                 }
@@ -1025,15 +1059,60 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             );
         }
 
+        mBabyAttachButton = findViewById(R.id.baby_attach_button);
+        if (mBabyAttachButton != null) {
+            mBabyAttachButton.setOnClickListener(v -> pickAttachment());
+        }
+
         View babyCommandListButton = findViewById(R.id.baby_command_list_button);
         if (babyCommandListButton != null) {
             babyCommandListButton.setOnClickListener(v -> {
                 if (isFinishing() || isDestroyed()) return;
-                new com.termux.app.baby.BabyCommandReferenceSheet(this).show();
+                // Find a running CLI agent off the UI thread (reads /proc), then show
+                // its own commands above the normal list.
+                TerminalSession agentSession = getCurrentSession();
+                final int shellPid = agentSession == null ? -1 : agentSession.getPid();
+                new Thread(() -> {
+                    String agentId = com.termux.app.baby.BabyAgentCommands.detectRunningAgent(shellPid);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        new com.termux.app.baby.BabyCommandReferenceSheet(this, agentId).show();
+                    });
+                }, "BabyAgentDetect").start();
+            });
+        }
+
+        mBabyChatListButton = findViewById(R.id.baby_chat_list_button);
+        if (mBabyChatListButton != null) {
+            mBabyChatListButton.setOnClickListener(v -> {
+                if (isFinishing() || isDestroyed()) return;
+                com.termux.app.baby.BabyActionCatalog.AgentSpec agent = getRunningAgent();
+                if (agent == null) return;
+                new com.termux.app.baby.BabyChatListSheet(this, agent,
+                    command -> switchToProMode(command)).show();
             });
         }
 
         applyModeUi(BabyPreferences.isBabyMode(this), false);
+    }
+
+    /** The CLI agent running in the terminal tab on screen (Pro mode), or null. */
+    @Nullable
+    private com.termux.app.baby.BabyActionCatalog.AgentSpec getRunningAgent() {
+        if (mIsBabyModeActive || mTermuxService == null) return null;
+        TerminalSession current = getCurrentSession();
+        if (current == null || !current.isRunning()) return null;
+        TermuxSession ts = mTermuxService.getTermuxSessionForTerminalSession(current);
+        if (ts == null) return null;
+        String[] args = ts.getExecutionCommand().arguments;
+        if (args == null || args.length < 2) return null;
+        return com.termux.app.baby.BabyAgentResume.detectAgent(args[1]);
+    }
+
+    /** The chat list button shows only while an agent is running on screen. */
+    private void updateChatListButton() {
+        if (mBabyChatListButton == null) return;
+        mBabyChatListButton.setVisibility(getRunningAgent() != null ? View.VISIBLE : View.GONE);
     }
 
     /** Shows a dialog that is dismissed with the activity (no leaked window). */
@@ -1458,6 +1537,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void refreshSessionBarInternal() {
+        updateChatListButton();
         if (mBabyModeController != null) {
             // Finished sessions the user already saw (e.g. watched to
             // completion in the runner sheet) leave the bar here.
@@ -1816,8 +1896,24 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         mTermuxTerminalSessionActivityClient.addCommandSession(
             shell.getAbsolutePath(), command,
             TermuxConstants.TERMUX_HOME_DIR.getAbsolutePath());
+        registerAgentSessionIfAgent(command);
         refreshSessionBar();
         maybeOfferKeepAlive();
+    }
+
+    /**
+     * If the command just started is a supported agent's launch command, mark its (now
+     * current) terminal session so soft-keyboard Enter inserts a newline there. The mark is
+     * per session, so it ends with the agent and never touches ordinary shells.
+     */
+    private void registerAgentSessionIfAgent(@NonNull String command) {
+        if (!BabyPreferences.isAgentEnterNewline(this)) return;
+        String agentId = BabyAgentInput.agentIdForLaunchCommand(command);
+        if (BabyAgentInput.newlineSequenceFor(agentId) == null) return;
+        TerminalSession session = getCurrentSession();
+        if (session == null) return;
+        BabyAgentInput.register(session.mHandle);
+        showToast(getString(R.string.baby_agent_enter_newline_hint), true);
     }
 
     /**
@@ -1870,6 +1966,74 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /**
+     * Opens Android's document picker (no storage permission needed: the user
+     * grants just the one file they choose) so a picture or file can be handed
+     * to the agent running in the terminal.
+     */
+    private void pickAttachment() {
+        if (isFinishing() || isDestroyed()) return;
+        TerminalSession session = getCurrentSession();
+        if (session == null || !session.isRunning()) {
+            showToast(getString(R.string.baby_attach_no_session), true);
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_CODE_PICK_ATTACHMENT);
+        } catch (RuntimeException e) {
+            showToast(getString(R.string.baby_attach_failed), true);
+        }
+    }
+
+    /** Copies the picked document under $PREFIX/tmp and types its path into the prompt. */
+    private void attachPickedFile(@NonNull Uri uri) {
+        final android.content.ContentResolver resolver = getContentResolver();
+        final String agentId = mAttachAgentId;
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            File copy = null;
+            boolean tooLarge = false;
+            try {
+                String name = null;
+                try (android.database.Cursor c = resolver.query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) name = c.getString(0);
+                } catch (RuntimeException ignored) {
+                    // Falls back to a generic name.
+                }
+                File dir = BabyAgentAttachment.attachmentDir(TermuxConstants.TERMUX_TMP_PREFIX_DIR);
+                long now = System.currentTimeMillis();
+                BabyAgentAttachment.cleanOld(dir, now);
+                try (java.io.InputStream in = resolver.openInputStream(uri)) {
+                    if (in == null) throw new java.io.IOException("no stream");
+                    copy = BabyAgentAttachment.copyInto(dir, name, in, now);
+                }
+            } catch (BabyAgentAttachment.TooLargeException e) {
+                tooLarge = true;
+            } catch (java.io.IOException | RuntimeException e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "attachPickedFile failed", e);
+            }
+            final File result = copy;
+            final boolean large = tooLarge;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                TerminalSession session = getCurrentSession();
+                if (result == null) {
+                    showToast(getString(large ? R.string.baby_attach_too_large : R.string.baby_attach_failed), true);
+                } else if (session == null || !session.isRunning() || session.getEmulator() == null) {
+                    showToast(getString(R.string.baby_attach_no_session), true);
+                } else {
+                    // paste(): honors bracketed paste, so the TUI sees one paste, not typing.
+                    session.getEmulator().paste(BabyAgentAttachment.promptText(agentId, result));
+                    showToast(getString(R.string.baby_attach_done), false);
+                }
+            });
+        }, "baby-attach").start();
+    }
+
+    /**
      * Shows the command for manual entry without writing to an existing terminal.
      */
     public void typeCommandInProTerminal(@Nullable String commandToType) {
@@ -1911,6 +2075,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private void applyModeUi(boolean babyMode, boolean restoreSoftKeyboard) {
         mIsBabyModeActive = babyMode;
+        updateChatListButton();
         DrawerLayout drawer = getDrawer();
         ViewPager toolbarPager = getTerminalToolbarViewPager();
 
@@ -1967,6 +2132,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
         }
 
+        // Attaching only makes sense where a prompt can receive the path.
+        if (mBabyAttachButton != null) {
+            mBabyAttachButton.setVisibility(babyMode ? View.GONE : View.VISIBLE);
+        }
         placeSessionBar();
         refreshSessionBar();
     }
@@ -2417,7 +2586,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         Logger.logVerbose(LOG_TAG, "onActivityResult: requestCode: " + requestCode + ", resultCode: "  + resultCode + ", data: "  + IntentUtils.getIntentString(data));
-        if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
+        if (requestCode == REQUEST_CODE_PICK_ATTACHMENT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                attachPickedFile(data.getData());
+            }
+        } else if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
             requestStoragePermission(true);
         } else if (requestCode == BabyOnboardingActivity.REQUEST_CODE_ONBOARDING) {
             mIsOnboardingInProgress = false;

@@ -1052,7 +1052,6 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     private static final String BABY_IDLE_CHANNEL_ID = "termux_idle_notification_channel";
     private static final String BABY_DONE_CHANNEL_ID = "termux_baby_done_channel";
-    private static final int BABY_DONE_NOTIFICATION_ID_BASE = 41000;
 
     private void setupNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
@@ -1109,7 +1108,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         builder.setAutoCancel(true);
         builder.setShowWhen(true);
         ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(
-            BABY_DONE_NOTIFICATION_ID_BASE + (int) (run.id % 1000), builder.build());
+            BabyBackgroundStatus.doneNotificationId(run.id), builder.build());
     }
 
     /** Update the shown foreground service notification after making any changes that affect it. */

@@ -354,6 +354,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         }, -1, null, -1, null, null);
     }
 
+    /** Sets an automatically chosen name (first-command naming) and refreshes the session lists. */
+    public void applyAutoSessionName(TerminalSession session, String name) {
+        if (session == null || TextUtils.isEmpty(name)) return;
+        renameSession(session, name);
+        termuxSessionListNotifyUpdated();
+    }
+
     private void renameSession(TerminalSession sessionToRename, String text) {
         if (sessionToRename == null) return;
         sessionToRename.mSessionName = text;
