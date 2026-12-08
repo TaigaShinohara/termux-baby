@@ -64,6 +64,13 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         }
 
         /**
+         * An agent from the installer is about to start in the Pro Terminal
+         * (the attach button uses it to pick that agent's path notation).
+         */
+        default void onAgentLaunched(@NonNull String agentId) {
+        }
+
+        /**
          * Opens Termux Settings.
          */
         void onOpenSettings();
@@ -431,6 +438,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 public void onLaunchAgent(@NonNull BabyActionCatalog.AgentSpec agent) {
                     // Agents are interactive TUIs: run them in the Pro Terminal session.
                     if (!isEasyInteractive()) return;
+                    hostCallbacks.onAgentLaunched(agent.id);
                     hostCallbacks.onSwitchToProMode(agent.launchCommand);
                 }
             }
