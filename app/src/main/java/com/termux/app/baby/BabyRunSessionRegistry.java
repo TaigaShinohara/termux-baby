@@ -19,6 +19,11 @@ public final class BabyRunSessionRegistry {
         void onSessionsChanged();
     }
 
+    /** Told when any run produced new output (no per-run detail; rate limit on the receiving side). */
+    public interface OutputListener {
+        void onAnyOutputChanged();
+    }
+
     /**
      * Upper bound on finished sessions the user has not opened yet. Each can
      * hold ~200 KB of output, so a user who fires many background runs and
@@ -32,12 +37,20 @@ public final class BabyRunSessionRegistry {
     // corrupt if that ever changes.
     private final List<BabyRunSession> sessions = new ArrayList<>();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final List<OutputListener> outputListeners = new CopyOnWriteArrayList<>();
     private long nextId = 1;
 
     private final BabyRunSession.Listener sessionForwarder = new BabyRunSession.Listener() {
         @Override
         public void onOutputChanged(@NonNull BabyRunSession session) {
             // Result sheets listen to live output directly.
+            for (OutputListener listener : outputListeners) {
+                try {
+                    listener.onAnyOutputChanged();
+                } catch (Throwable t) {
+                    android.util.Log.e("BabyRunSessionRegistry", "output listener failed", t);
+                }
+            }
         }
 
         @Override
@@ -55,6 +68,16 @@ public final class BabyRunSessionRegistry {
         if (!listeners.contains(listener)) {
             listeners.add(listener);
         }
+    }
+
+    public void addOutputListener(@NonNull OutputListener listener) {
+        if (!outputListeners.contains(listener)) {
+            outputListeners.add(listener);
+        }
+    }
+
+    public void removeOutputListener(@NonNull OutputListener listener) {
+        outputListeners.remove(listener);
     }
 
     public void removeListener(@NonNull Listener listener) {

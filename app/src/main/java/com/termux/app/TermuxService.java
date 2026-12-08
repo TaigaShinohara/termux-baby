@@ -19,6 +19,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.baby.BabyBackgroundStatus;
+import com.termux.app.baby.BabyRunSession;
 import com.termux.app.baby.BabyRunSessionRegistry;
 import com.termux.app.baby.BabyRunSessions;
 import com.termux.app.event.SystemEventReceiver;
@@ -131,8 +133,18 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         if (running != babyRunsActive) {
             babyRunsActive = running;
             updateNotification();
+        } else if (running) {
+            // Another run started/ended/left the queue: the text names the run and the count.
+            updateNotification();
         }
+        announceFinishedRuns();
     };
+
+    /** Ids of runs already announced (or deliberately skipped), so each finishes quietly once. */
+    private final java.util.Set<Long> babyAnnouncedRuns = new java.util.HashSet<>();
+    private long babyLastOutputRefreshMs;
+    private boolean babyOutputRefreshPending;
+    private final BabyRunSessionRegistry.OutputListener babyOutputListener = this::onBabyOutput;
 
     @Override
     public void onCreate() {
@@ -151,7 +163,12 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         babyRunSessions = ((TermuxApplication) getApplication()).getBabyRunSessions();
         babyRunsActive = babyRunSessions.getRegistry().hasRunning();
         if (babyRunsActive) acquireBabyLocks();
+        // Runs that ended before this service instance existed were seen by the user already.
+        for (BabyRunSession run : babyRunSessions.getRegistry().getSessions()) {
+            if (!run.isRunning()) babyAnnouncedRuns.add(run.id);
+        }
         babyRunSessions.getRegistry().addListener(babyRunListener);
+        babyRunSessions.getRegistry().addOutputListener(babyOutputListener);
 
         runStartForeground();
 
@@ -206,6 +223,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         Logger.logVerbose(LOG_TAG, "onDestroy");
 
         babyRunSessions.getRegistry().removeListener(babyRunListener);
+        babyRunSessions.getRegistry().removeOutputListener(babyOutputListener);
+        mHandler.removeCallbacks(babyOutputRefreshRunnable);
         // Stop is asynchronous (SIGINT/SIGTERM grace, up to ~8 s for package
         // managers) and the runs still use $PREFIX/tmp, so do not wipe it
         // underneath them: clear it only once they have really finished.
@@ -962,17 +981,41 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         final boolean wakeLockHeld = mWakeLock != null;
         if (wakeLockHeld) notificationText += " (wake lock held)";
 
+        // While a Baby run is active the notification says so (own icon, text and
+        // progress bar); otherwise it stays the quiet "N sessions" line.
+        final java.util.List<BabyRunSession> activeRuns = babyRunSessions.getRegistry().getRunningSessions();
+        final boolean working = !activeRuns.isEmpty();
+        String title = TermuxConstants.TERMUX_APP_NAME;
+        if (working) {
+            title = getString(R.string.baby_bg_working_title);
+            BabyRunSession featured = BabyBackgroundStatus.pickFeatured(activeRuns);
+            String detail = null;
+            if (featured != null) {
+                detail = BabyBackgroundStatus.shortLine(featured.getLastLine());
+                if (detail == null) detail = featured.displayName != null ? featured.displayName : featured.title;
+            }
+            if (detail == null) detail = "";
+            notificationText = activeRuns.size() > 1
+                ? getString(R.string.baby_bg_working_many, activeRuns.size(), detail)
+                : getString(R.string.baby_bg_working_one, detail);
+        }
+
 
         // Set notification priority
         // If holding a wake or wifi lock consider the notification of high priority since it's using power,
         // otherwise use a low priority
-        int priority = (wakeLockHeld) ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW;
+        // A quiet idle service gets the minimum priority (and its own channel, which hides the
+        // status-bar icon on Android 8+), so the icon only shows while there is something to see.
+        final boolean visible = working || wakeLockHeld;
+        int priority = wakeLockHeld ? Notification.PRIORITY_HIGH
+            : (visible ? Notification.PRIORITY_LOW : Notification.PRIORITY_MIN);
+        String channelId = visible ? TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID : BABY_IDLE_CHANNEL_ID;
 
 
         // Build the notification
         Notification.Builder builder =  NotificationUtils.geNotificationBuilder(this,
-            TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
-            TermuxConstants.TERMUX_APP_NAME, notificationText, null,
+            channelId, priority,
+            title, notificationText, null,
             contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
         if (builder == null)  return null;
 
@@ -980,7 +1023,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         builder.setShowWhen(false);
 
         // Set notification icon
-        builder.setSmallIcon(R.drawable.ic_service_notification);
+        builder.setSmallIcon(working ? R.drawable.ic_service_working : R.drawable.ic_service_notification);
+        if (working) builder.setProgress(0, 0, true);
+        builder.setOnlyAlertOnce(true);
 
         // Set background color for small notification icon
         builder.setColor(0xFF607D8B);
@@ -1005,11 +1050,66 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return builder.build();
     }
 
+    private static final String BABY_IDLE_CHANNEL_ID = "termux_idle_notification_channel";
+    private static final String BABY_DONE_CHANNEL_ID = "termux_baby_done_channel";
+    private static final int BABY_DONE_NOTIFICATION_ID_BASE = 41000;
+
     private void setupNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
 
         NotificationUtils.setupNotificationChannel(this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID,
             TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
+        NotificationUtils.setupNotificationChannel(this, BABY_IDLE_CHANNEL_ID,
+            getString(R.string.baby_bg_channel_idle), NotificationManager.IMPORTANCE_MIN);
+        NotificationUtils.setupNotificationChannel(this, BABY_DONE_CHANNEL_ID,
+            getString(R.string.baby_bg_channel_done), NotificationManager.IMPORTANCE_DEFAULT);
+    }
+
+    private final Runnable babyOutputRefreshRunnable = () -> {
+        babyOutputRefreshPending = false;
+        babyLastOutputRefreshMs = android.os.SystemClock.elapsedRealtime();
+        if (babyRunsActive) updateNotification();
+    };
+
+    /** New run output: refresh the "working" line, at most once per interval. */
+    private void onBabyOutput() {
+        if (!babyRunsActive || babyOutputRefreshPending) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        babyOutputRefreshPending = true;
+        long wait = BabyBackgroundStatus.refreshAllowed(now, babyLastOutputRefreshMs)
+            ? 0L : BabyBackgroundStatus.OUTPUT_REFRESH_MIN_INTERVAL_MS - (now - babyLastOutputRefreshMs);
+        mHandler.postDelayed(babyOutputRefreshRunnable, Math.max(0L, wait));
+    }
+
+    /** Posts one notification per run that finished while the app was not on screen. */
+    private void announceFinishedRuns() {
+        final boolean appVisible = TermuxActivity.isAppVisible();
+        for (BabyRunSession run : babyRunSessions.getRegistry().getSessions()) {
+            if (!BabyBackgroundStatus.claimCompletion(run, appVisible, babyAnnouncedRuns)) continue;
+            try {
+                postBabyCompletionNotification(run);
+            } catch (Throwable t) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "Could not post Baby completion notification", t);
+            }
+        }
+    }
+
+    private void postBabyCompletionNotification(@NonNull BabyRunSession run) {
+        boolean success = run.getState() == BabyRunSession.State.SUCCESS;
+        String name = run.displayName != null ? run.displayName : run.title;
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, TermuxActivity.newInstance(this), 0);
+        Notification.Builder builder = NotificationUtils.geNotificationBuilder(this,
+            BABY_DONE_CHANNEL_ID, Notification.PRIORITY_DEFAULT,
+            getString(success ? R.string.baby_bg_done_title : R.string.baby_bg_failed_title),
+            getString(success ? R.string.baby_bg_done_text : R.string.baby_bg_failed_text, name),
+            null, contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
+        if (builder == null) return;
+        builder.setSmallIcon(R.drawable.ic_service_notification);
+        builder.setColor(0xFF607D8B);
+        builder.setAutoCancel(true);
+        builder.setShowWhen(true);
+        ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(
+            BABY_DONE_NOTIFICATION_ID_BASE + (int) (run.id % 1000), builder.build());
     }
 
     /** Update the shown foreground service notification after making any changes that affect it. */
