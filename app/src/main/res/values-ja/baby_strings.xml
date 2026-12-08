@@ -334,4 +334,10 @@
     <string name="baby_attach_failed">そのファイルは添付できなかったよ。</string>
     <string name="baby_attach_too_large">ファイルが大きすぎるよ（20MBまで）。</string>
     <string name="baby_attach_done">ファイルの場所を入力欄に入れたよ。</string>
+
+    <!-- Settings: legal -->
+    <string name="baby_pref_privacy_title">プライバシーポリシー</string>
+    <string name="baby_pref_privacy_summary">このアプリのデータの扱い</string>
+    <string name="baby_pref_license_title">ソースコードとライセンス</string>
+    <string name="baby_pref_license_summary">Termux の非公式フォーク（GPLv3）</string>
 </resources>

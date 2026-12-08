@@ -9,7 +9,8 @@
             app:title="@string/baby_pref_default_mode_title"
             app:summaryOn="@string/baby_pref_default_mode_summary_baby"
             app:summaryOff="@string/baby_pref_default_mode_summary_pro"
-            app:persistent="false" />
+            app:singleLineTitle="false"
+        app:persistent="false" />
 
         <ListPreference
             app:key="baby_extra_keys_preset"
@@ -17,37 +18,43 @@
             app:entries="@array/baby_extra_keys_preset_entries"
             app:entryValues="@array/baby_extra_keys_preset_values"
             app:useSimpleSummaryProvider="true"
-            app:persistent="false" />
+            app:singleLineTitle="false"
+        app:persistent="false" />
 
         <Preference
             app:key="baby_replay_onboarding"
             app:title="@string/baby_pref_replay_onboarding_title"
             app:summary="@string/baby_pref_replay_onboarding_summary"
-            app:persistent="false" />
+            app:singleLineTitle="false"
+        app:persistent="false" />
 
         <SwitchPreferenceCompat
             app:key="baby_agent_enter_newline"
             app:title="@string/baby_pref_agent_enter_newline_title"
             app:summary="@string/baby_pref_agent_enter_newline_summary"
+            app:singleLineTitle="false"
             app:persistent="false" />
 
         <SwitchPreferenceCompat
             app:key="baby_danger_confirm"
             app:title="@string/baby_pref_danger_confirm_title"
             app:summary="@string/baby_pref_danger_confirm_summary"
-            app:persistent="false" />
+            app:singleLineTitle="false"
+        app:persistent="false" />
 
         <SwitchPreferenceCompat
             app:key="baby_auto_session_name_ai"
             app:title="@string/baby_pref_auto_session_name_ai_title"
             app:summary="@string/baby_pref_auto_session_name_ai_summary"
+            app:singleLineTitle="false"
             app:persistent="false" />
 
         <Preference
             app:key="baby_danger_patterns"
             app:title="@string/baby_pref_danger_patterns_title"
             app:summary="@string/baby_pref_danger_patterns_summary"
-            app:persistent="false" />
+            app:singleLineTitle="false"
+        app:persistent="false" />
     </PreferenceCategory>
 
     <Preference
@@ -87,13 +94,22 @@
     <Preference
         app:key="about"
         app:title="@string/about_preference_title"
+        app:singleLineTitle="false"
         app:persistent="false"/>
     <!-- app:layout="@layout/preference_markdown_text" -->
 
     <Preference
-        app:key="donate"
-        app:title="@string/donate_preference_title"
-        app:persistent="false"
-        app:isPreferenceVisible="false"/>
+        app:key="baby_privacy_policy"
+        app:title="@string/baby_pref_privacy_title"
+        app:summary="@string/baby_pref_privacy_summary"
+        app:singleLineTitle="false"
+        app:persistent="false"/>
+
+    <Preference
+        app:key="baby_source_license"
+        app:title="@string/baby_pref_license_title"
+        app:summary="@string/baby_pref_license_summary"
+        app:singleLineTitle="false"
+        app:persistent="false"/>
 
 </PreferenceScreen>

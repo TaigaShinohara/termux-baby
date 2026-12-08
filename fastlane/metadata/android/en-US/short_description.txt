@@ -1,1 +1,1 @@
-Terminal emulator app with a large set of command line utilities
+Tap a card to use a real Linux terminal. Unofficial, beginner-friendly Termux.

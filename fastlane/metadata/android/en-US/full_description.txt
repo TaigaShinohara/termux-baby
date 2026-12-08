@@ -1,13 +1,23 @@
-Termux is a terminal emulator application enhanced with a large set of command line utilities ported to Android OS. The main goal is to bring a Linux command line experience to users of mobile devices with no rooting or other special setup required.
+Termux Baby is a terminal you can use without knowing commands. Tap a card in plain words and see the result explained simply. When you want more, switch to the full terminal with one tap.
 
-* Enjoy the Bash and Zsh shells.
-* Edit files with nano and vim.
-* Access servers over SSH.
-* Compile C/C++ code with clang.
-* Use the Python console as a pocket calculator.
-* Check out projects with Git and Subversion.
-* Run text-based games with frotz.
+What you can do
+• See your files and free space
+• Check whether you are online
+• Write a quick note
+• Install tools such as Python and Git
+• Search for what you want to do in everyday words
+• Save your own commands
+• Use the full terminal (shell, packages, editors, SSH)
 
-At first start a small base system is being configured. The GNU Bash, Coreutils, Findutils and other core utilities are available out-of-box. Additionally, we provide more than 1000 other packages installable by using the 'pkg' utility which currently is a frontend for the 'apt' package manager. All provided software has been patched and compiled with Android NDK to provide max compatibility with Android OS.
+Made to be careful
+• Commands that could delete or overwrite data ask before running. This check cannot catch every risk, so read what a command does.
+• Plain-language explanations when something fails
+• English and Japanese
 
-To learn more about application usage tips and tricks, long-press anywhere on the terminal and select the Help menu option to access Termux Wiki. This resource is also accessible directly in a web browser: https://wiki.termux.com/wiki/Main_Page.
+Before you install
+• This is an UNOFFICIAL fork of Termux. It is not made or supported by the Termux project.
+• It cannot be installed alongside or over official Termux. Removing official Termux deletes its data, so back it up first.
+• Official Termux plugins (Termux:API, Termux:Widget and others) do not work with it.
+• Installing tools downloads data from the internet. Optional AI tools need your own account with their providers and may cost money.
+
+Open source under GPLv3: https://github.com/TaigaShinohara/termux-baby
