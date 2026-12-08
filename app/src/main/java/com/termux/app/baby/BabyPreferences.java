@@ -28,6 +28,7 @@ public final class BabyPreferences {
     /** DEFAULT mode: what the app starts in on a cold start (Settings). */
     private static final String KEY_DEFAULT_BABY_MODE = "default_baby_mode";
     private static final String KEY_ONBOARDING_COMPLETED = "onboarding_completed";
+    private static final String KEY_KEEP_ALIVE_OFFERED = "keep_alive_offered";
     private static final String KEY_ONBOARDING_GOAL = "onboarding_goal";
     private static final String KEY_FIRST_ACTION_COMPLETED = "first_action_completed";
     private static final String KEY_EXTRA_KEYS_PRESET = "extra_keys_preset";
@@ -119,6 +120,15 @@ public final class BabyPreferences {
             .putBoolean(KEY_DEFAULT_BABY_MODE, defaultMode)
             .putBoolean(KEY_BABY_MODE_ENABLED, defaultMode)
             .commit();
+    }
+
+    /** True once the "keep running with the screen off" offer was shown (it is asked once). */
+    public static boolean isKeepAliveOffered(@NonNull Context context) {
+        return getPrefs(context).getBoolean(KEY_KEEP_ALIVE_OFFERED, false);
+    }
+
+    public static void setKeepAliveOffered(@NonNull Context context, boolean offered) {
+        getPrefs(context).edit().putBoolean(KEY_KEEP_ALIVE_OFFERED, offered).apply();
     }
 
     /** Returns true if the user has completed or skipped first-run onboarding. */
