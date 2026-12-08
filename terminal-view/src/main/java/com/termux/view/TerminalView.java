@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
@@ -40,6 +41,7 @@ import androidx.annotation.RequiresApi;
 import com.termux.terminal.KeyHandler;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TextStyle;
 import com.termux.view.textselection.TextSelectionCursorController;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
@@ -132,6 +134,10 @@ public final class TerminalView extends View {
     public final static int KEY_EVENT_SOURCE_SOFT_KEYBOARD = 0;
 
     private static final String LOG_TAG = "TerminalView";
+
+    /** Text the IME is composing and has not yet sent to the terminal. */
+    private String mComposingText = "";
+    private final Paint mComposingPaint = new Paint();
 
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
@@ -321,6 +327,11 @@ public final class TerminalView extends View {
                 // W/InputAttributes: Unexpected input class: inputType=0x00080090 imeOptions=0x02000000
                 // https://cs.android.com/android/platform/superproject/+/android-11.0.0_r40:packages/inputmethods/LatinIME/java/src/com/android/inputmethod/latin/InputAttributes.java;l=79
                 outAttrs.inputType = InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            } else if (JapaneseInput.isNeeded(getContext())) {
+                // Japanese keyboards cannot compose kana/kanji with TYPE_NULL (or with a
+                // password variation), so a real text field has to be declared for them.
+                // The not yet committed text is drawn at the cursor by drawComposingText().
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT;
             } else {
                 // Using InputType.NULL is the most correct input type and avoids issues with other hacks.
                 //
@@ -340,7 +351,20 @@ public final class TerminalView extends View {
         // keyboard on Android TV (see https://github.com/termux/termux-app/issues/221).
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN;
 
+        // A new connection starts with an empty buffer.
+        setComposingPreview("");
+
         return new BaseInputConnection(this, true) {
+
+            @Override
+            public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
+                    mClient.logInfo(LOG_TAG, "IME: setComposingText(\"" + text + "\", " + newCursorPosition + ")");
+                }
+                boolean result = super.setComposingText(text, newCursorPosition);
+                setComposingPreview(getEditable().toString());
+                return result;
+            }
 
             @Override
             public boolean finishComposingText() {
@@ -349,6 +373,7 @@ public final class TerminalView extends View {
 
                 sendTextToTerminal(getEditable());
                 getEditable().clear();
+                setComposingPreview("");
                 return true;
             }
 
@@ -364,6 +389,7 @@ public final class TerminalView extends View {
                 Editable content = getEditable();
                 sendTextToTerminal(content);
                 content.clear();
+                setComposingPreview("");
                 return true;
             }
 
@@ -375,7 +401,9 @@ public final class TerminalView extends View {
                 // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
                 KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
                 for (int i = 0; i < leftLength; i++) sendKeyEvent(deleteKey);
-                return super.deleteSurroundingText(leftLength, rightLength);
+                boolean result = super.deleteSurroundingText(leftLength, rightLength);
+                setComposingPreview(getEditable().toString());
+                return result;
             }
 
             void sendTextToTerminal(CharSequence text) {
@@ -435,6 +463,34 @@ public final class TerminalView extends View {
             }
 
         };
+    }
+
+    private void setComposingPreview(String text) {
+        if (text.equals(mComposingText)) return;
+        mComposingText = text;
+        invalidate();
+    }
+
+    /** Draw the text being composed by the IME at the cursor, underlined. */
+    private void drawComposingText(Canvas canvas) {
+        if (mComposingText.isEmpty()) return;
+
+        mComposingPaint.setAntiAlias(true);
+        mComposingPaint.setTypeface(mRenderer.mTypeface);
+        mComposingPaint.setTextSize(mRenderer.mTextSize);
+        mComposingPaint.setUnderlineText(true);
+
+        // Keep the end of the text, which is being typed, inside the view.
+        float width = mComposingPaint.measureText(mComposingText);
+        float x = Math.min(mEmulator.getCursorCol() * mRenderer.mFontWidth, getWidth() - width);
+        int row = Math.max(0, Math.min(mEmulator.getCursorRow() - mTopRow, mEmulator.mRows - 1));
+        float top = row * mRenderer.mFontLineSpacing + mRenderer.mFontLineSpacingAndAscent;
+        float bottom = top + mRenderer.mFontLineSpacing;
+
+        mComposingPaint.setColor(mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND]);
+        canvas.drawRect(x, top, x + width, bottom, mComposingPaint);
+        mComposingPaint.setColor(mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]);
+        canvas.drawText(mComposingText, x, bottom - mComposingPaint.descent(), mComposingPaint);
     }
 
     @Override
@@ -1030,6 +1086,8 @@ public final class TerminalView extends View {
             }
 
             mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+
+            drawComposingText(canvas);
 
             // render the text selection handles
             renderTextSelection();
