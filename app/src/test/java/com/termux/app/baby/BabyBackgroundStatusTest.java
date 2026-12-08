@@ -73,4 +73,15 @@ public class BabyBackgroundStatusTest {
         assertFalse(BabyBackgroundStatus.claimCompletion(running, false, notified));
         assertTrue(notified.isEmpty());
     }
+
+    @Test
+    public void doneNotificationIdsStayInsideTheClearableRange() {
+        for (long id : new long[]{0, 1, 999, 1000, 123456789L}) {
+            assertTrue(BabyBackgroundStatus.isDoneNotificationId(BabyBackgroundStatus.doneNotificationId(id)));
+        }
+        assertFalse(BabyBackgroundStatus.isDoneNotificationId(1337));
+        assertFalse(BabyBackgroundStatus.isDoneNotificationId(BabyBackgroundStatus.DONE_NOTIFICATION_ID_BASE - 1));
+        assertFalse(BabyBackgroundStatus.isDoneNotificationId(
+            BabyBackgroundStatus.DONE_NOTIFICATION_ID_BASE + BabyBackgroundStatus.DONE_NOTIFICATION_ID_COUNT));
+    }
 }
