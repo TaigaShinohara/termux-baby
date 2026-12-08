@@ -319,4 +319,11 @@
     <string name="baby_pref_agent_enter_newline_title">AIエージェント中はEnterで改行</string>
     <string name="baby_pref_agent_enter_newline_summary">AIエージェント（Claude Code・Gemini・Antigravity）の実行中は、画面のEnterキーで改行します。長い文章を書きやすくなります。送信するときは SHIFT を押してから Enter を押します。</string>
     <string name="baby_agent_enter_newline_hint">このEnterは改行になります。送信するには SHIFT を押してから Enter を押してください。</string>
+
+    <!-- エージェントに画像やファイルを添付 -->
+    <string name="baby_attach_cd">画像やファイルを添付</string>
+    <string name="baby_attach_no_session">先にターミナル（エージェントなど）を開いてね。</string>
+    <string name="baby_attach_failed">そのファイルは添付できなかったよ。</string>
+    <string name="baby_attach_too_large">ファイルが大きすぎるよ（20MBまで）。</string>
+    <string name="baby_attach_done">ファイルの場所を入力欄に入れたよ。</string>
 </resources>

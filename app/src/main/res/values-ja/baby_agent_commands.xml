@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 各CLIエージェント固有のコマンド。そのエージェント起動中にコマンド一覧の先頭へ出す。
+         配列名 = baby_agent_cmds_<エージェントID>、1行 =「コマンド|説明」。
+         公式ドキュメントで確認できたものだけを載せる。意図的に載せていないもの:
+           - opencode: 公式ドキュメント(opencode.ai)を読めなかった。
+           - Antigravity (agy): 公式のCLIコマンド一覧を読めなかった。
+         確認でき次第 baby_agent_cmds_opencode / baby_agent_cmds_agy を足す。 -->
+    <string name="baby_cmdref_agent_header">%1$s のコマンド</string>
+    <string name="baby_cmdref_agent_claude_name">Claude Code</string>
+    <string name="baby_cmdref_agent_gemini_name">Gemini CLI</string>
+
+    <string-array name="baby_agent_cmds_claude">
+        <item>/help|ヘルプとコマンド一覧を表示</item>
+        <item>/resume|以前の会話に戻る</item>
+        <item>/clear|新しい作業のために会話をまっさらにする</item>
+        <item>/compact|会話を要約して空きを作る</item>
+        <item>/context|コンテキストの使用状況を見る</item>
+        <item>/model|モデルを切り替える</item>
+        <item>/plan|大きな変更の前にプランモードへ切り替える</item>
+        <item>/permissions|許可する操作を設定する</item>
+        <item>/rewind|コードと会話をチェックポイントまで戻す</item>
+        <item>/init|このプロジェクト用の CLAUDE.md のひな形を作る</item>
+        <item>/memory|Claude のメモリファイルを編集する</item>
+        <item>/mcp|MCPサーバーを管理する</item>
+        <item>/doctor|インストールと設定を診断する</item>
+        <item>/usage|使用量とコストを表示</item>
+        <item>/exit|終了する</item>
+        <item>claude --continue|直近の会話の続きから起動</item>
+        <item>claude --resume|過去の会話を選んで起動</item>
+        <item>claude --model MODEL|モデルを指定して起動</item>
+    </string-array>
+
+    <string-array name="baby_agent_cmds_gemini">
+        <item>/help|ヘルプとコマンド一覧を表示</item>
+        <item>/resume|過去のセッションを選んで再開</item>
+        <item>/clear|会話をクリアして新しいセッションを始める</item>
+        <item>/compress|会話全体を要約に置き換えてトークンを節約</item>
+        <item>/model|モデル設定を管理する</item>
+        <item>/memory|GEMINI.md から読み込むメモリを管理する</item>
+        <item>/plan|読み取り専用のプランモードへ切り替える</item>
+        <item>/permissions|フォルダの信頼設定などの権限を管理する</item>
+        <item>/rewind|会話をさかのぼる（変更の取り消しも可能）</item>
+        <item>/init|このプロジェクト用の GEMINI.md を作る</item>
+        <item>/mcp|MCPサーバーを管理する</item>
+        <item>/stats|このセッションの統計を表示</item>
+        <item>/settings|設定エディタを開く</item>
+        <item>/quit|終了する</item>
+        <item>gemini --resume latest|直近のセッションを再開して起動</item>
+        <item>gemini --model MODEL|モデルを指定して起動</item>
+    </string-array>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- チャットリスト：AIエージェントとの過去のチャットに戻る。 -->
+    <string name="baby_chatlist_button_cd">チャットリストを開く</string>
+    <string name="baby_chatlist_title">チャットリスト</string>
+    <string name="baby_chatlist_hint">%1$s との前のチャットに戻る方法を選んでね。新しいターミナルのタブで開くよ。</string>
+    <string name="baby_chatlist_none">%1$s は、前のチャットを一覧にする方法がまだ確認できていません。</string>
+    <string name="baby_chatlist_pick">前のチャットの一覧から選ぶ</string>
+    <string name="baby_chatlist_latest">いちばん新しいチャットの続きから</string>
+    <string name="baby_chatlist_show_list">前のチャットの一覧を表示する</string>
+</resources>
