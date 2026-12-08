@@ -28,7 +28,10 @@
             android:maxLines="1"
             android:text="@string/application_name"
             android:textColor="@color/baby_text_primary"
-            android:textSize="16sp" />
+            android:textSize="16sp"
+            app:autoSizeMaxTextSize="16sp"
+            app:autoSizeMinTextSize="11sp"
+            app:autoSizeTextType="uniform" />
 
         <LinearLayout
             android:id="@+id/baby_mode_switcher_pill"

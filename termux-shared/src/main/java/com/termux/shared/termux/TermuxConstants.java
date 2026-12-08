@@ -356,6 +356,15 @@ public final class TermuxConstants {
     public static final String TERMUX_GITHUB_REPO_URL = TERMUX_GITHUB_ORGANIZATION_URL + "/" + TERMUX_GITHUB_REPO_NAME; // Default: "https://github.com/termux/termux-app"
     /** Termux GitHub issues repo url */
     public static final String TERMUX_GITHUB_ISSUES_REPO_URL = TERMUX_GITHUB_REPO_URL + "/issues"; // Default: "https://github.com/termux/termux-app/issues"
+    /** Termux Baby (this unofficial fork) GitHub repo url. Support requests must go here, never upstream. */
+    public static final String TERMUX_BABY_GITHUB_REPO_URL = "https://github.com/TaigaShinohara/termux-baby";
+    /** Termux Baby issues url */
+    public static final String TERMUX_BABY_GITHUB_ISSUES_URL = TERMUX_BABY_GITHUB_REPO_URL + "/issues";
+    /** Termux Baby privacy policy url */
+    public static final String TERMUX_BABY_PRIVACY_POLICY_URL = TERMUX_BABY_GITHUB_REPO_URL + "/blob/master/docs/PRIVACY.md";
+    /** Termux Baby license url */
+    public static final String TERMUX_BABY_LICENSE_URL = TERMUX_BABY_GITHUB_REPO_URL + "/blob/master/LICENSE.md";
+
     /** Termux F-Droid package url */
     public static final String TERMUX_FDROID_PACKAGE_URL = FDROID_PACKAGES_BASE_URL + "/" + TERMUX_PACKAGE_NAME; // Default: "https://f-droid.org/en/packages/com.termux"
 

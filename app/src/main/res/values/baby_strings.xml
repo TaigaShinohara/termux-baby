@@ -315,4 +315,10 @@
     <string name="baby_onboarding_try_running">Running…</string>
     <string name="baby_onboarding_try_done">That is what running a command means. Home works the same way.</string>
     <string name="baby_onboarding_try_python_next">Python itself installs in one tap from "Install tools" on Home. Here, just feel one command run.</string>
+
+    <!-- Settings: legal -->
+    <string name="baby_pref_privacy_title">Privacy policy</string>
+    <string name="baby_pref_privacy_summary">What this app does with your data</string>
+    <string name="baby_pref_license_title">Source code and license</string>
+    <string name="baby_pref_license_summary">Unofficial fork of Termux (GPLv3)</string>
 </resources>

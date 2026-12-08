@@ -20,4 +20,9 @@
 
     <color name="blue_link_light">#0969DA</color>
     <color name="blue_link_dark">#58A6FF</color>
+
+    <!-- Termux Baby brand colors (same teal as the launcher icon). -->
+    <color name="brand_primary">#1F7D68</color>
+    <color name="brand_primary_dark">#175F4F</color>
+    <color name="brand_accent_night">#52C7AC</color>
 </resources>

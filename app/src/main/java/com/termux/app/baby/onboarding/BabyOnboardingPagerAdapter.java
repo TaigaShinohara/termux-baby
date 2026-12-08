@@ -440,7 +440,9 @@ public class BabyOnboardingPagerAdapter extends PagerAdapter {
         }
 
         String rawOutput = mTryState.rawOutput;
-        if (rawOutput != null && !rawOutput.trim().isEmpty()) {
+        // Do not repeat the same line twice when the summary already is the raw output.
+        if (rawOutput != null && !rawOutput.trim().isEmpty()
+            && !rawOutput.trim().equals(mTryState.summary.trim())) {
             String raw = rawOutput.trim();
             if (raw.length() > 300) raw = raw.substring(0, 300) + "…";
             rawView.setText(raw);
