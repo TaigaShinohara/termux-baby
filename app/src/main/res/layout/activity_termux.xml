@@ -76,6 +76,17 @@
         </LinearLayout>
 
         <ImageButton
+            android:id="@+id/baby_attach_button"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/baby_attach_cd"
+            android:padding="10dp"
+            android:src="@drawable/ic_baby_attach"
+            android:visibility="gone"
+            app:tint="@color/baby_text_secondary" />
+
+        <ImageButton
             android:id="@+id/baby_command_list_button"
             android:layout_width="44dp"
             android:layout_height="44dp"

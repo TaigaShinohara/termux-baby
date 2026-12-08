@@ -314,4 +314,11 @@
     <string name="baby_keepalive_enable">オンにする</string>
     <string name="baby_keepalive_later">あとで</string>
     <string name="baby_keepalive_failed">オンにできませんでした。</string>
+
+    <!-- エージェントに画像やファイルを添付 -->
+    <string name="baby_attach_cd">画像やファイルを添付</string>
+    <string name="baby_attach_no_session">先にターミナル（エージェントなど）を開いてね。</string>
+    <string name="baby_attach_failed">そのファイルは添付できなかったよ。</string>
+    <string name="baby_attach_too_large">ファイルが大きすぎるよ（20MBまで）。</string>
+    <string name="baby_attach_done">ファイルの場所を入力欄に入れたよ。</string>
 </resources>

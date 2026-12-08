@@ -320,4 +320,11 @@
     <string name="baby_keepalive_enable">Turn on</string>
     <string name="baby_keepalive_later">Not now</string>
     <string name="baby_keepalive_failed">Could not turn it on.</string>
+
+    <!-- Attach a picture or file to the agent running in the terminal -->
+    <string name="baby_attach_cd">Attach a picture or file</string>
+    <string name="baby_attach_no_session">Open a terminal session (for example an agent) first.</string>
+    <string name="baby_attach_failed">Could not attach that file.</string>
+    <string name="baby_attach_too_large">That file is too big (20 MB at most).</string>
+    <string name="baby_attach_done">Added the file path to the prompt.</string>
 </resources>

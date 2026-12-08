@@ -549,6 +549,10 @@ public final class BabyActionCatalog {
             + " && chmod +x \"$PREFIX/bin/agy\""
             + " && echo 'Antigravity (agy) is ready. Tap Open to start.'";
 
+    /** Launch command for agy; see {@link BabyAgentAttachment#pathForAgent}. */
+    public static final String AGY_LAUNCH_COMMAND =
+        "proot-distro login debian --shared-tmp -- /root/.local/bin/agy";
+
     /**
      * Returns the CLI AI agents offered in the Tool Installer sheet.
      * Native Termux routes come first; Antigravity (proot) is last.
@@ -624,7 +628,10 @@ public final class BabyActionCatalog {
                 R.drawable.ic_baby_cards,
                 "agy",
                 AGY_INSTALL_COMMAND,
-                "agy"
+                // Same as the installed wrapper, plus --shared-tmp (proot-distro's
+                // documented option) so files attached from the phone, which live in
+                // $PREFIX/tmp, are visible to agy as /tmp inside Debian.
+                AGY_LAUNCH_COMMAND
             )
         ));
     }

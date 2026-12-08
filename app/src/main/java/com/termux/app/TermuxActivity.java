@@ -41,6 +41,7 @@ import android.widget.Toast;
 import com.termux.R;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.baby.BabyAction;
+import com.termux.app.baby.BabyAgentAttachment;
 import com.termux.app.baby.BabyCommandExecutor;
 import com.termux.app.baby.BabyModeController;
 import com.termux.app.baby.BabyRunSession;
@@ -281,6 +282,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     /** A Pro-mode command requested before the service was bound / bootstrap done. */
     @Nullable
     private String mPendingProCommand;
+
+    /** Agent last opened from the installer; picks the attach button's path notation. Null = plain path. */
+    @Nullable private String mAttachAgentId;
+    private View mBabyAttachButton;
+    private static final int REQUEST_CODE_PICK_ATTACHMENT = 4711;
 
     /** The intent that opened an install-in-progress activity instance. */
     @Nullable
@@ -932,6 +938,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 }
 
                 @Override
+                public void onAgentLaunched(@NonNull String agentId) {
+                    mAttachAgentId = agentId;
+                }
+
+                @Override
                 public void onOpenSettings() {
                     ActivityUtils.startActivity(TermuxActivity.this, new Intent(TermuxActivity.this, SettingsActivity.class));
                 }
@@ -964,6 +975,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             babySettingsButton.setOnClickListener(v ->
                 ActivityUtils.startActivity(this, new Intent(this, SettingsActivity.class))
             );
+        }
+
+        mBabyAttachButton = findViewById(R.id.baby_attach_button);
+        if (mBabyAttachButton != null) {
+            mBabyAttachButton.setOnClickListener(v -> pickAttachment());
         }
 
         View babyCommandListButton = findViewById(R.id.baby_command_list_button);
@@ -1717,6 +1733,74 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     /**
+     * Opens Android's document picker (no storage permission needed: the user
+     * grants just the one file they choose) so a picture or file can be handed
+     * to the agent running in the terminal.
+     */
+    private void pickAttachment() {
+        if (isFinishing() || isDestroyed()) return;
+        TerminalSession session = getCurrentSession();
+        if (session == null || !session.isRunning()) {
+            showToast(getString(R.string.baby_attach_no_session), true);
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_CODE_PICK_ATTACHMENT);
+        } catch (RuntimeException e) {
+            showToast(getString(R.string.baby_attach_failed), true);
+        }
+    }
+
+    /** Copies the picked document under $PREFIX/tmp and types its path into the prompt. */
+    private void attachPickedFile(@NonNull Uri uri) {
+        final android.content.ContentResolver resolver = getContentResolver();
+        final String agentId = mAttachAgentId;
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            File copy = null;
+            boolean tooLarge = false;
+            try {
+                String name = null;
+                try (android.database.Cursor c = resolver.query(uri,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) name = c.getString(0);
+                } catch (RuntimeException ignored) {
+                    // Falls back to a generic name.
+                }
+                File dir = BabyAgentAttachment.attachmentDir(TermuxConstants.TERMUX_TMP_PREFIX_DIR);
+                long now = System.currentTimeMillis();
+                BabyAgentAttachment.cleanOld(dir, now);
+                try (java.io.InputStream in = resolver.openInputStream(uri)) {
+                    if (in == null) throw new java.io.IOException("no stream");
+                    copy = BabyAgentAttachment.copyInto(dir, name, in, now);
+                }
+            } catch (BabyAgentAttachment.TooLargeException e) {
+                tooLarge = true;
+            } catch (java.io.IOException | RuntimeException e) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "attachPickedFile failed", e);
+            }
+            final File result = copy;
+            final boolean large = tooLarge;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                TerminalSession session = getCurrentSession();
+                if (result == null) {
+                    showToast(getString(large ? R.string.baby_attach_too_large : R.string.baby_attach_failed), true);
+                } else if (session == null || !session.isRunning() || session.getEmulator() == null) {
+                    showToast(getString(R.string.baby_attach_no_session), true);
+                } else {
+                    // paste(): honors bracketed paste, so the TUI sees one paste, not typing.
+                    session.getEmulator().paste(BabyAgentAttachment.promptText(agentId, result));
+                    showToast(getString(R.string.baby_attach_done), false);
+                }
+            });
+        }, "baby-attach").start();
+    }
+
+    /**
      * Shows the command for manual entry without writing to an existing terminal.
      */
     public void typeCommandInProTerminal(@Nullable String commandToType) {
@@ -1814,6 +1898,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             }
         }
 
+        // Attaching only makes sense where a prompt can receive the path.
+        if (mBabyAttachButton != null) {
+            mBabyAttachButton.setVisibility(babyMode ? View.GONE : View.VISIBLE);
+        }
         placeSessionBar();
         refreshSessionBar();
     }
@@ -2264,7 +2352,11 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         Logger.logVerbose(LOG_TAG, "onActivityResult: requestCode: " + requestCode + ", resultCode: "  + resultCode + ", data: "  + IntentUtils.getIntentString(data));
-        if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
+        if (requestCode == REQUEST_CODE_PICK_ATTACHMENT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                attachPickedFile(data.getData());
+            }
+        } else if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
             requestStoragePermission(true);
         } else if (requestCode == BabyOnboardingActivity.REQUEST_CODE_ONBOARDING) {
             mIsOnboardingInProgress = false;
