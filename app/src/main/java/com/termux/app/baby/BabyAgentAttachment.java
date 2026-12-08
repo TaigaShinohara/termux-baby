@@ -7,8 +7,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.io.FileOutputStream;
 
 /**
  * Attaching a picture or a file to a running CLI agent (opencode, Claude Code,
@@ -98,7 +97,7 @@ public final class BabyAgentAttachment {
         @NonNull InputStream in,
         long nowMillis
     ) throws IOException {
-        if (dir.exists() && (!dir.isDirectory() || Files.isSymbolicLink(dir.toPath()))) {
+        if (dir.exists() && (!dir.isDirectory() || isSymbolicLink(dir))) {
             throw new IOException("attachment folder is not a plain folder");
         }
         if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
@@ -111,7 +110,7 @@ public final class BabyAgentAttachment {
         // Written to a hidden temp name first so a half copy is never typed into a prompt.
         File partial = new File(dir, "." + target.getName() + ".part");
         boolean done = false;
-        try (OutputStream out = Files.newOutputStream(partial.toPath())) {
+        try (OutputStream out = new FileOutputStream(partial)) {
             byte[] buf = new byte[16 * 1024];
             long total = 0;
             int n;
@@ -125,8 +124,18 @@ public final class BabyAgentAttachment {
         } finally {
             if (!done) partial.delete();
         }
-        Files.move(partial.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        if (!partial.renameTo(target)) {
+            partial.delete();
+            throw new IOException("cannot finish the copy");
+        }
         return target;
+    }
+
+    /** java.io only (minSdk 21): a link's canonical path differs from its own absolute path. */
+    private static boolean isSymbolicLink(@NonNull File file) throws IOException {
+        File parent = file.getAbsoluteFile().getParentFile();
+        File candidate = parent == null ? file : new File(parent.getCanonicalFile(), file.getName());
+        return !candidate.getCanonicalFile().equals(candidate.getAbsoluteFile());
     }
 
     /** Deletes attachments older than {@link #MAX_AGE_MILLIS}; newer ones stay. */
