@@ -277,6 +277,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         final String baseDescription;
         final TerminalSession terminal;
         final BabyRunSession run;
+        boolean applied;
+        boolean lastHasReading;
+        @Nullable BabySessionLoad.Level lastLevel;
+        int lastCpuRounded = Integer.MIN_VALUE;
 
         LoadChip(View chip, BabyLoadMeterView meter, TextView text, String baseDescription,
                  TerminalSession terminal, BabyRunSession run) {
@@ -1735,20 +1739,38 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         for (LoadChip loadChip : mLoadChips) {
             BabySessionLoad.Reading reading = mSessionLoad.get(loadChip.pid());
             if (reading == null) {
+                if (loadChip.applied && !loadChip.lastHasReading) continue;
+                loadChip.applied = true;
+                loadChip.lastHasReading = false;
+                loadChip.lastLevel = null;
+                loadChip.lastCpuRounded = Integer.MIN_VALUE;
                 loadChip.meter.setVisibility(View.GONE);
                 loadChip.text.setVisibility(View.GONE);
                 loadChip.chip.setContentDescription(loadChip.baseDescription);
                 continue;
             }
-            loadChip.meter.setVisibility(View.VISIBLE);
-            loadChip.meter.setLevel(reading.level);
             boolean busy = reading.level != BabySessionLoad.Level.IDLE;
-            loadChip.text.setVisibility(busy ? View.VISIBLE : View.GONE);
-            if (busy) {
-                loadChip.text.setText(getString(R.string.baby_load_percent, Math.round(reading.cpuPercent)));
+            int cpuRounded = busy ? Math.round(reading.cpuPercent) : Integer.MIN_VALUE;
+            boolean levelChanged = !loadChip.applied || !loadChip.lastHasReading
+                || loadChip.lastLevel != reading.level;
+            boolean cpuChanged = busy && (levelChanged || loadChip.lastCpuRounded != cpuRounded);
+            if (!levelChanged && !cpuChanged) continue;
+            if (!loadChip.applied || !loadChip.lastHasReading) {
+                loadChip.meter.setVisibility(View.VISIBLE);
             }
-            loadChip.chip.setContentDescription(loadChip.baseDescription + ". "
-                + getString(R.string.baby_load_a11y, loadLevelLabel(reading.level)));
+            if (levelChanged) {
+                loadChip.meter.setLevel(reading.level);
+                loadChip.text.setVisibility(busy ? View.VISIBLE : View.GONE);
+                loadChip.chip.setContentDescription(loadChip.baseDescription + ". "
+                    + getString(R.string.baby_load_a11y, loadLevelLabel(reading.level)));
+            }
+            if (cpuChanged) {
+                loadChip.text.setText(getString(R.string.baby_load_percent, cpuRounded));
+            }
+            loadChip.applied = true;
+            loadChip.lastHasReading = true;
+            loadChip.lastLevel = reading.level;
+            loadChip.lastCpuRounded = cpuRounded;
         }
     }
 
@@ -2362,7 +2384,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     private void startUserRepair() {
         if (mTermuxService == null || mIsBootstrapSetupRunning || isFinishing() || isDestroyed()) return;
         int tasks = TermuxShellManager.getShellManager().mTermuxTasks.size();
-        boolean babyRunBusy = new BabyCommandExecutor().isBusy();
+        boolean babyRunBusy = BabyCommandExecutor.isDefaultPrefixBusy();
         mIsBootstrapSetupRunning = true;
         TermuxInstaller.startUserRepair(this, tasks, babyRunBusy, mTermuxService.getTermuxSessionsSize(),
             () -> runOnUiThread(this::onBootstrapReady), () -> {

@@ -6,11 +6,7 @@ import android.system.OsConstants;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -114,15 +110,41 @@ public final class BabySessionLoad {
             int open = stat.indexOf(' ');
             int closeParen = stat.lastIndexOf(')');
             if (open <= 0 || closeParen < 0 || closeParen + 2 >= stat.length()) return null;
-            int pid = Integer.parseInt(stat.substring(0, open).trim());
+            int pidStart = 0;
+            int pidEnd = open;
+            while (pidStart < pidEnd && stat.charAt(pidStart) <= ' ') pidStart++;
+            while (pidEnd > pidStart && stat.charAt(pidEnd - 1) <= ' ') pidEnd--;
+            int pid = BabyProcessTree.parseIntRange(stat, pidStart, pidEnd);
             // After "(comm) ": index = (man-page field number) - 3, so
             // ppid(4)=1, utime(14)=11, stime(15)=12, cutime(16)=13,
             // cstime(17)=14, rss(24)=21.
-            String[] f = stat.substring(closeParen + 2).split(" ");
-            if (f.length < 22) return null;
-            long ticks = Long.parseLong(f[11]) + Long.parseLong(f[12])
-                + Long.parseLong(f[13]) + Long.parseLong(f[14]);
-            return new ProcStat(pid, Integer.parseInt(f[1]), ticks, Math.max(0L, Long.parseLong(f[21])));
+            int pos = closeParen + 2;
+            int len = stat.length();
+            int fieldIndex = 0;
+            int ppid = 0;
+            long ticks = 0;
+            long rss = 0;
+            boolean hasPpid = false;
+            boolean hasRss = false;
+            while (pos <= len && fieldIndex <= 21) {
+                int space = stat.indexOf(' ', pos);
+                int end = space < 0 ? len : space;
+                if (fieldIndex == 1) {
+                    ppid = BabyProcessTree.parseIntRange(stat, pos, end);
+                    hasPpid = true;
+                } else if (fieldIndex >= 11 && fieldIndex <= 14) {
+                    ticks += BabyProcessTree.parseLongRange(stat, pos, end);
+                } else if (fieldIndex == 21) {
+                    rss = Math.max(0L, BabyProcessTree.parseLongRange(stat, pos, end));
+                    hasRss = true;
+                    break;
+                }
+                if (space < 0) break;
+                pos = space + 1;
+                fieldIndex++;
+            }
+            if (!hasPpid || !hasRss) return null;
+            return new ProcStat(pid, ppid, ticks, rss);
         } catch (Throwable malformed) {
             return null;
         }
@@ -133,16 +155,12 @@ public final class BabySessionLoad {
         Map<Integer, ProcStat> all = new HashMap<>();
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return all;
+        byte[] buffer = new byte[1024];
         for (File entry : entries) {
             String name = entry.getName();
             if (name.isEmpty() || !Character.isDigit(name.charAt(0))) continue;
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                new FileInputStream(new File(entry, "stat")), StandardCharsets.UTF_8))) {
-                ProcStat proc = parseStat(reader.readLine());
-                if (proc != null) all.put(proc.pid, proc);
-            } catch (Throwable goneOrUnreadable) {
-                // Exited meanwhile, or another uid: not ours to measure.
-            }
+            ProcStat proc = parseStat(BabyProcessTree.readFileLine(new File(entry, "stat"), buffer));
+            if (proc != null) all.put(proc.pid, proc);
         }
         return all;
     }

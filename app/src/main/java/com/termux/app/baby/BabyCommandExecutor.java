@@ -307,17 +307,8 @@ public final class BabyCommandExecutor {
 
     /** True while /proc/pid/stat exists and the process is not a zombie. */
     static boolean isPidAlive(int pid) {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-            new FileInputStream(new File("/proc/" + pid + "/stat")), StandardCharsets.UTF_8))) {
-            String stat = reader.readLine();
-            if (stat == null) return false;
-            int closeParen = stat.lastIndexOf(')');
-            if (closeParen < 0 || closeParen + 2 >= stat.length()) return false;
-            char state = stat.charAt(closeParen + 2);
-            return state != 'Z' && state != 'X';
-        } catch (Throwable gone) {
-            return false;
-        }
+        BabyProcessTree.Proc proc = BabyProcessTree.readProc(pid);
+        return proc != null && !proc.isZombie();
     }
 
     /**
@@ -452,34 +443,17 @@ public final class BabyCommandExecutor {
 
     @NonNull
     static java.util.List<Integer> collectDescendantPids(int rootPid) {
+        java.util.Map<Integer, BabyProcessTree.Proc> all = BabyProcessTree.snapshotAll();
+        if (all.isEmpty()) return java.util.Collections.emptyList();
         java.util.Map<Integer, java.util.List<Integer>> childrenByParent = new java.util.HashMap<>();
-        File proc = new File("/proc");
-        File[] entries = proc.listFiles();
-        if (entries == null) return java.util.Collections.emptyList();
-        for (File entry : entries) {
-            String name = entry.getName();
-            if (name.isEmpty() || !Character.isDigit(name.charAt(0))) continue;
-            try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(new FileInputStream(new File(entry, "stat")), StandardCharsets.UTF_8)
-            )) {
-                String stat = reader.readLine();
-                if (stat == null) continue;
-                int closeParen = stat.lastIndexOf(')');
-                if (closeParen < 0) continue;
-                String[] fields = stat.substring(closeParen + 2).split(" ");
-                // After "(comm)": fields[0]=state, fields[1]=ppid.
-                int ppid = Integer.parseInt(fields[1]);
-                int pid = Integer.parseInt(name);
-                // Not computeIfAbsent: Map default methods are API 24.
-                java.util.List<Integer> siblings = childrenByParent.get(ppid);
-                if (siblings == null) {
-                    siblings = new ArrayList<>();
-                    childrenByParent.put(ppid, siblings);
-                }
-                siblings.add(pid);
-            } catch (Throwable ignored) {
-                // Unreadable or already gone — skip.
+        for (BabyProcessTree.Proc p : all.values()) {
+            // Not computeIfAbsent: Map default methods are API 24.
+            java.util.List<Integer> siblings = childrenByParent.get(p.ppid);
+            if (siblings == null) {
+                siblings = new ArrayList<>();
+                childrenByParent.put(p.ppid, siblings);
             }
+            siblings.add(p.pid);
         }
         java.util.List<Integer> descendants = new ArrayList<>();
         java.util.Deque<Integer> stack = new java.util.ArrayDeque<>();
@@ -620,6 +594,19 @@ public final class BabyCommandExecutor {
     /** True when a run submitted now would have to wait for another one. */
     public boolean isBusy() {
         return gate.pending.get() > 0 || gate.busy();
+    }
+
+    /**
+     * True when any executor sharing the default $PREFIX currently has a run
+     * in flight or queued, without instantiating a throwaway executor/thread pool.
+     */
+    public static boolean isDefaultPrefixBusy() {
+        return isBusy(TermuxConstants.TERMUX_PREFIX_DIR);
+    }
+
+    static boolean isBusy(@NonNull File prefixDir) {
+        Gate existing = GATES.get(prefixDir.getAbsolutePath());
+        return existing != null && (existing.pending.get() > 0 || existing.busy());
     }
 
     /** True when {@code command}, submitted now, would have to wait. */

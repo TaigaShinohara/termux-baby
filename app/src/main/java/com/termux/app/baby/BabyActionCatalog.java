@@ -114,197 +114,102 @@ public final class BabyActionCatalog {
     private BabyActionCatalog() {
     }
 
-    /**
-     * Returns the 6 primary one-tap action cards shown on Baby Mode Home (2 columns x 3 rows).
-     */
-    @NonNull
-    public static List<BabyAction> getHomeActions() {
-        return Collections.unmodifiableList(Arrays.asList(
-            new BabyAction(
-                ACTION_SEE_FILES,
-                R.string.baby_action_files_title,
-                R.string.baby_action_files_sub,
-                R.drawable.ic_baby_files,
-                BabyAction.ActionType.DIRECT_COMMAND,
-                BabyAction.Category.FILES,
-                "ls -la --color=never",
-                BabyAction.OutputFormat.FILES,
-                0,
-                0,
-                BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-            ),
-            new BabyAction(
-                ACTION_INSTALL_TOOLS,
-                R.string.baby_action_install_title,
-                R.string.baby_action_install_sub,
-                R.drawable.ic_baby_install,
-                BabyAction.ActionType.TOOL_INSTALLER,
-                BabyAction.Category.TOOLS,
-                null,
-                BabyAction.OutputFormat.INSTALL,
-                0,
-                0,
-                BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS
-            ),
-            new BabyAction(
-                ACTION_CHECK_NETWORK,
-                R.string.baby_action_network_title,
-                R.string.baby_action_network_sub,
-                R.drawable.ic_baby_network,
-                BabyAction.ActionType.DIRECT_COMMAND,
-                BabyAction.Category.NETWORK,
-                "ping -c 3 -W 4 1.1.1.1",
-                BabyAction.OutputFormat.NETWORK,
-                0,
-                0,
-                15
-            ),
-            new BabyAction(
-                ACTION_QUICK_NOTE,
-                R.string.baby_action_note_title,
-                R.string.baby_action_note_sub,
-                R.drawable.ic_baby_note,
-                BabyAction.ActionType.QUICK_NOTE,
-                BabyAction.Category.FILES,
-                null,
-                BabyAction.OutputFormat.GENERIC,
-                0,
-                0,
-                BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-            ),
-            new BabyAction(
-                ACTION_DEVICE_INFO,
-                R.string.baby_action_device_title,
-                R.string.baby_action_device_sub,
-                R.drawable.ic_baby_device,
-                BabyAction.ActionType.DIRECT_COMMAND,
-                BabyAction.Category.TOOLS,
-                "uname -m && df -h \"$HOME\"",
-                BabyAction.OutputFormat.DEVICE_INFO,
-                0,
-                0,
-                BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-            ),
-            new BabyAction(
-                ACTION_TRY_PYTHON,
-                R.string.baby_action_python_title,
-                R.string.baby_action_python_sub,
-                R.drawable.ic_baby_python,
-                BabyAction.ActionType.COMMAND_WITH_INPUT,
-                BabyAction.Category.LEARN,
-                SAFE_PYTHON_CALC_TEMPLATE,
-                BabyAction.OutputFormat.PYTHON,
-                R.string.baby_recipe_python_calc_title,
-                R.string.baby_recipe_python_calc_hint,
-                BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-            )
-        ));
-    }
-
-    /**
-     * Learning order for the "next to learn" home slot and the catalog:
-     * place → list → make/find → time → network → device → updates → Python.
-     */
-    @NonNull
-    public static List<String> getCurriculumIds() {
-        return Collections.unmodifiableList(Arrays.asList(
-            "recipe_pwd",
+    private static final List<BabyAction> HOME_ACTIONS = Collections.unmodifiableList(Arrays.asList(
+        new BabyAction(
             ACTION_SEE_FILES,
-            "recipe_mkdir",
-            "recipe_find",
-            "recipe_date",
+            R.string.baby_action_files_title,
+            R.string.baby_action_files_sub,
+            R.drawable.ic_baby_files,
+            BabyAction.ActionType.DIRECT_COMMAND,
+            BabyAction.Category.FILES,
+            "ls -la --color=never",
+            BabyAction.OutputFormat.FILES,
+            0,
+            0,
+            BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
+        ),
+        new BabyAction(
+            ACTION_INSTALL_TOOLS,
+            R.string.baby_action_install_title,
+            R.string.baby_action_install_sub,
+            R.drawable.ic_baby_install,
+            BabyAction.ActionType.TOOL_INSTALLER,
+            BabyAction.Category.TOOLS,
+            null,
+            BabyAction.OutputFormat.INSTALL,
+            0,
+            0,
+            BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS
+        ),
+        new BabyAction(
             ACTION_CHECK_NETWORK,
-            "recipe_ip",
+            R.string.baby_action_network_title,
+            R.string.baby_action_network_sub,
+            R.drawable.ic_baby_network,
+            BabyAction.ActionType.DIRECT_COMMAND,
+            BabyAction.Category.NETWORK,
+            "ping -c 3 -W 4 1.1.1.1",
+            BabyAction.OutputFormat.NETWORK,
+            0,
+            0,
+            15
+        ),
+        new BabyAction(
+            ACTION_QUICK_NOTE,
+            R.string.baby_action_note_title,
+            R.string.baby_action_note_sub,
+            R.drawable.ic_baby_note,
+            BabyAction.ActionType.QUICK_NOTE,
+            BabyAction.Category.FILES,
+            null,
+            BabyAction.OutputFormat.GENERIC,
+            0,
+            0,
+            BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
+        ),
+        new BabyAction(
             ACTION_DEVICE_INFO,
-            "recipe_update",
-            ACTION_TRY_PYTHON
-        ));
-    }
+            R.string.baby_action_device_title,
+            R.string.baby_action_device_sub,
+            R.drawable.ic_baby_device,
+            BabyAction.ActionType.DIRECT_COMMAND,
+            BabyAction.Category.TOOLS,
+            "uname -m && df -h \"$HOME\"",
+            BabyAction.OutputFormat.DEVICE_INFO,
+            0,
+            0,
+            BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
+        ),
+        new BabyAction(
+            ACTION_TRY_PYTHON,
+            R.string.baby_action_python_title,
+            R.string.baby_action_python_sub,
+            R.drawable.ic_baby_python,
+            BabyAction.ActionType.COMMAND_WITH_INPUT,
+            BabyAction.Category.LEARN,
+            SAFE_PYTHON_CALC_TEMPLATE,
+            BabyAction.OutputFormat.PYTHON,
+            R.string.baby_recipe_python_calc_title,
+            R.string.baby_recipe_python_calc_hint,
+            BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
+        )
+    ));
 
-    /** Finds a home action or helper recipe by id, or null. */
-    @Nullable
-    public static BabyAction findById(@Nullable String id) {
-        if (id == null) return null;
-        for (BabyAction action : getHomeActions()) {
-            if (action.id.equals(id)) return action;
-        }
-        for (BabyAction recipe : getHelperRecipes()) {
-            if (recipe.id.equals(id)) return recipe;
-        }
-        return null;
-    }
+    private static final List<String> CURRICULUM_IDS = Collections.unmodifiableList(Arrays.asList(
+        "recipe_pwd",
+        ACTION_SEE_FILES,
+        "recipe_mkdir",
+        "recipe_find",
+        "recipe_date",
+        ACTION_CHECK_NETWORK,
+        "recipe_ip",
+        ACTION_DEVICE_INFO,
+        "recipe_update",
+        ACTION_TRY_PYTHON
+    ));
 
-    /**
-     * Plain-language breakdown of a command's parts, keyed by action id —
-     * the "what does this piece do?" learning material shown next to every
-     * command. Empty for actions without a fixed command.
-     */
-    @NonNull
-    public static List<BabyAction.TokenNote> getTokenNotes(@NonNull String actionId) {
-        switch (actionId) {
-            case ACTION_SEE_FILES:
-                return Arrays.asList(
-                    new BabyAction.TokenNote("ls", R.string.baby_token_ls),
-                    new BabyAction.TokenNote("-la", R.string.baby_token_ls_la),
-                    new BabyAction.TokenNote("--color=never", R.string.baby_token_color_never));
-            case ACTION_CHECK_NETWORK:
-                return Arrays.asList(
-                    new BabyAction.TokenNote("ping", R.string.baby_token_ping),
-                    new BabyAction.TokenNote("-c 3", R.string.baby_token_ping_c),
-                    new BabyAction.TokenNote("-W 4", R.string.baby_token_ping_w),
-                    new BabyAction.TokenNote("1.1.1.1", R.string.baby_token_ping_target));
-            case ACTION_DEVICE_INFO:
-                return Arrays.asList(
-                    new BabyAction.TokenNote("uname -m", R.string.baby_token_uname),
-                    new BabyAction.TokenNote("&&", R.string.baby_token_and),
-                    new BabyAction.TokenNote("df -h", R.string.baby_token_df),
-                    new BabyAction.TokenNote("\"$HOME\"", R.string.baby_token_home));
-            case ACTION_TRY_PYTHON:
-            case "recipe_python_calc":
-                return Arrays.asList(
-                    new BabyAction.TokenNote("python3", R.string.baby_token_python3),
-                    new BabyAction.TokenNote("-c", R.string.baby_token_python_c),
-                    new BabyAction.TokenNote("'print(式)'", R.string.baby_token_python_expr));
-            case "recipe_pwd":
-                return Collections.singletonList(
-                    new BabyAction.TokenNote("pwd", R.string.baby_token_pwd));
-            case "recipe_mkdir":
-                return Arrays.asList(
-                    new BabyAction.TokenNote("mkdir", R.string.baby_token_mkdir),
-                    new BabyAction.TokenNote("-p", R.string.baby_token_mkdir_p),
-                    new BabyAction.TokenNote("名前", R.string.baby_token_your_name));
-            case "recipe_find":
-                return Arrays.asList(
-                    new BabyAction.TokenNote("find .", R.string.baby_token_find),
-                    new BabyAction.TokenNote("-maxdepth 3", R.string.baby_token_find_depth),
-                    new BabyAction.TokenNote("-iname", R.string.baby_token_find_iname),
-                    new BabyAction.TokenNote("名前", R.string.baby_token_your_name));
-            case "recipe_date":
-                return Collections.singletonList(
-                    new BabyAction.TokenNote("date", R.string.baby_token_date));
-            case "recipe_ip":
-                return Arrays.asList(
-                    new BabyAction.TokenNote("curl", R.string.baby_token_curl),
-                    new BabyAction.TokenNote("-fsS", R.string.baby_token_curl_s),
-                    new BabyAction.TokenNote("--max-time 8", R.string.baby_token_curl_time),
-                    new BabyAction.TokenNote("ifconfig.me", R.string.baby_token_ifconfig));
-            case "recipe_update":
-                return Arrays.asList(
-                    new BabyAction.TokenNote("pkg", R.string.baby_token_pkg),
-                    new BabyAction.TokenNote("update", R.string.baby_token_pkg_update),
-                    new BabyAction.TokenNote("-y", R.string.baby_token_yes));
-            default:
-                return Collections.emptyList();
-        }
-    }
-
-    /**
-     * Returns plain-language recipes for the "Find an action" Command Helper sheet.
-     */
-    @NonNull
-    public static List<BabyAction> getHelperRecipes() {
-        List<BabyAction> recipes = new ArrayList<>();
-        recipes.add(new BabyAction(
+    private static final List<BabyAction> HELPER_RECIPES = Collections.unmodifiableList(Arrays.asList(
+        new BabyAction(
             "recipe_pwd",
             R.string.baby_recipe_pwd_title,
             R.string.baby_recipe_pwd_sub,
@@ -316,8 +221,8 @@ public final class BabyActionCatalog {
             0,
             0,
             BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-        ));
-        recipes.add(new BabyAction(
+        ),
+        new BabyAction(
             "recipe_mkdir",
             R.string.baby_recipe_mkdir_title,
             R.string.baby_recipe_mkdir_sub,
@@ -329,8 +234,8 @@ public final class BabyActionCatalog {
             R.string.baby_recipe_mkdir_title,
             R.string.baby_recipe_mkdir_hint,
             BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-        ));
-        recipes.add(new BabyAction(
+        ),
+        new BabyAction(
             "recipe_find",
             R.string.baby_recipe_find_title,
             R.string.baby_recipe_find_sub,
@@ -342,9 +247,9 @@ public final class BabyActionCatalog {
             R.string.baby_recipe_find_title,
             R.string.baby_recipe_find_hint,
             BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-        ));
+        ),
         // (No recipe_disk: it duplicated the device_info home card exactly.)
-        recipes.add(new BabyAction(
+        new BabyAction(
             "recipe_date",
             R.string.baby_recipe_date_title,
             R.string.baby_recipe_date_sub,
@@ -359,8 +264,8 @@ public final class BabyActionCatalog {
             0,
             0,
             BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-        ));
-        recipes.add(new BabyAction(
+        ),
+        new BabyAction(
             "recipe_ip",
             R.string.baby_recipe_ip_title,
             R.string.baby_recipe_ip_sub,
@@ -372,8 +277,8 @@ public final class BabyActionCatalog {
             0,
             0,
             12
-        ));
-        recipes.add(new BabyAction(
+        ),
+        new BabyAction(
             "recipe_update",
             R.string.baby_recipe_update_title,
             R.string.baby_recipe_update_sub,
@@ -385,8 +290,8 @@ public final class BabyActionCatalog {
             0,
             0,
             BabyCommandExecutor.INSTALL_TIMEOUT_SECONDS
-        ));
-        recipes.add(new BabyAction(
+        ),
+        new BabyAction(
             "recipe_python_calc",
             R.string.baby_recipe_python_calc_title,
             R.string.baby_recipe_python_calc_sub,
@@ -398,8 +303,151 @@ public final class BabyActionCatalog {
             R.string.baby_recipe_python_calc_title,
             R.string.baby_recipe_python_calc_hint,
             BabyCommandExecutor.DEFAULT_TIMEOUT_SECONDS
-        ));
-        return Collections.unmodifiableList(recipes);
+        )
+    ));
+
+    private static final Map<String, BabyAction> ACTIONS_BY_ID;
+    static {
+        Map<String, BabyAction> byId = new HashMap<>();
+        for (BabyAction action : HOME_ACTIONS) {
+            byId.put(action.id, action);
+        }
+        for (BabyAction recipe : HELPER_RECIPES) {
+            if (!byId.containsKey(recipe.id)) {
+                byId.put(recipe.id, recipe);
+            }
+        }
+        ACTIONS_BY_ID = Collections.unmodifiableMap(byId);
+    }
+
+    private static final List<BabyAction.TokenNote> TOKEN_NOTES_PYTHON = Collections.unmodifiableList(Arrays.asList(
+        new BabyAction.TokenNote("python3", R.string.baby_token_python3),
+        new BabyAction.TokenNote("-c", R.string.baby_token_python_c),
+        new BabyAction.TokenNote("'print(式)'", R.string.baby_token_python_expr)));
+
+    private static final Map<String, List<BabyAction.TokenNote>> TOKEN_NOTES_BY_ID;
+    static {
+        Map<String, List<BabyAction.TokenNote>> notes = new HashMap<>();
+        notes.put(ACTION_SEE_FILES, Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("ls", R.string.baby_token_ls),
+            new BabyAction.TokenNote("-la", R.string.baby_token_ls_la),
+            new BabyAction.TokenNote("--color=never", R.string.baby_token_color_never))));
+        notes.put(ACTION_CHECK_NETWORK, Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("ping", R.string.baby_token_ping),
+            new BabyAction.TokenNote("-c 3", R.string.baby_token_ping_c),
+            new BabyAction.TokenNote("-W 4", R.string.baby_token_ping_w),
+            new BabyAction.TokenNote("1.1.1.1", R.string.baby_token_ping_target))));
+        notes.put(ACTION_DEVICE_INFO, Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("uname -m", R.string.baby_token_uname),
+            new BabyAction.TokenNote("&&", R.string.baby_token_and),
+            new BabyAction.TokenNote("df -h", R.string.baby_token_df),
+            new BabyAction.TokenNote("\"$HOME\"", R.string.baby_token_home))));
+        notes.put(ACTION_TRY_PYTHON, TOKEN_NOTES_PYTHON);
+        notes.put("recipe_python_calc", TOKEN_NOTES_PYTHON);
+        notes.put("recipe_pwd", Collections.singletonList(
+            new BabyAction.TokenNote("pwd", R.string.baby_token_pwd)));
+        notes.put("recipe_mkdir", Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("mkdir", R.string.baby_token_mkdir),
+            new BabyAction.TokenNote("-p", R.string.baby_token_mkdir_p),
+            new BabyAction.TokenNote("名前", R.string.baby_token_your_name))));
+        notes.put("recipe_find", Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("find .", R.string.baby_token_find),
+            new BabyAction.TokenNote("-maxdepth 3", R.string.baby_token_find_depth),
+            new BabyAction.TokenNote("-iname", R.string.baby_token_find_iname),
+            new BabyAction.TokenNote("名前", R.string.baby_token_your_name))));
+        notes.put("recipe_date", Collections.singletonList(
+            new BabyAction.TokenNote("date", R.string.baby_token_date)));
+        notes.put("recipe_ip", Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("curl", R.string.baby_token_curl),
+            new BabyAction.TokenNote("-fsS", R.string.baby_token_curl_s),
+            new BabyAction.TokenNote("--max-time 8", R.string.baby_token_curl_time),
+            new BabyAction.TokenNote("ifconfig.me", R.string.baby_token_ifconfig))));
+        notes.put("recipe_update", Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("pkg", R.string.baby_token_pkg),
+            new BabyAction.TokenNote("update", R.string.baby_token_pkg_update),
+            new BabyAction.TokenNote("-y", R.string.baby_token_yes))));
+        TOKEN_NOTES_BY_ID = Collections.unmodifiableMap(notes);
+    }
+
+    private static final List<ToolSpec> INSTALLABLE_TOOLS = Collections.unmodifiableList(Arrays.asList(
+        new ToolSpec(
+            "python",
+            "python3",
+            R.string.baby_tool_python_name,
+            R.string.baby_tool_python_desc,
+            R.drawable.ic_baby_python,
+            PYTHON_HELLO_COMMAND,
+            BabyAction.OutputFormat.PYTHON
+        ),
+        new ToolSpec(
+            "git",
+            "git",
+            R.string.baby_tool_git_name,
+            R.string.baby_tool_git_desc,
+            R.drawable.ic_baby_install,
+            "git --version",
+            BabyAction.OutputFormat.GENERIC
+        ),
+        new ToolSpec(
+            "nano",
+            "nano",
+            R.string.baby_tool_nano_name,
+            R.string.baby_tool_nano_desc,
+            R.drawable.ic_baby_note,
+            "nano --version | head -n 1",
+            BabyAction.OutputFormat.GENERIC
+        ),
+        new ToolSpec(
+            "tree",
+            "tree",
+            R.string.baby_tool_tree_name,
+            R.string.baby_tool_tree_desc,
+            R.drawable.ic_baby_files,
+            "tree -L 2",
+            BabyAction.OutputFormat.GENERIC
+        )
+    ));
+
+    /**
+     * Returns the 6 primary one-tap action cards shown on Baby Mode Home (2 columns x 3 rows).
+     */
+    @NonNull
+    public static List<BabyAction> getHomeActions() {
+        return HOME_ACTIONS;
+    }
+
+    /**
+     * Learning order for the "next to learn" home slot and the catalog:
+     * place → list → make/find → time → network → device → updates → Python.
+     */
+    @NonNull
+    public static List<String> getCurriculumIds() {
+        return CURRICULUM_IDS;
+    }
+
+    /** Finds a home action or helper recipe by id, or null. */
+    @Nullable
+    public static BabyAction findById(@Nullable String id) {
+        return id == null ? null : ACTIONS_BY_ID.get(id);
+    }
+
+    /**
+     * Plain-language breakdown of a command's parts, keyed by action id —
+     * the "what does this piece do?" learning material shown next to every
+     * command. Empty for actions without a fixed command.
+     */
+    @NonNull
+    public static List<BabyAction.TokenNote> getTokenNotes(@NonNull String actionId) {
+        List<BabyAction.TokenNote> notes = TOKEN_NOTES_BY_ID.get(actionId);
+        return notes != null ? notes : Collections.emptyList();
+    }
+
+    /**
+     * Returns plain-language recipes for the "Find an action" Command Helper sheet.
+     */
+    @NonNull
+    public static List<BabyAction> getHelperRecipes() {
+        return HELPER_RECIPES;
     }
 
     /**
@@ -407,44 +455,7 @@ public final class BabyActionCatalog {
      */
     @NonNull
     public static List<ToolSpec> getInstallableTools() {
-        return Collections.unmodifiableList(Arrays.asList(
-            new ToolSpec(
-                "python",
-                "python3",
-                R.string.baby_tool_python_name,
-                R.string.baby_tool_python_desc,
-                R.drawable.ic_baby_python,
-                PYTHON_HELLO_COMMAND,
-                BabyAction.OutputFormat.PYTHON
-            ),
-            new ToolSpec(
-                "git",
-                "git",
-                R.string.baby_tool_git_name,
-                R.string.baby_tool_git_desc,
-                R.drawable.ic_baby_install,
-                "git --version",
-                BabyAction.OutputFormat.GENERIC
-            ),
-            new ToolSpec(
-                "nano",
-                "nano",
-                R.string.baby_tool_nano_name,
-                R.string.baby_tool_nano_desc,
-                R.drawable.ic_baby_note,
-                "nano --version | head -n 1",
-                BabyAction.OutputFormat.GENERIC
-            ),
-            new ToolSpec(
-                "tree",
-                "tree",
-                R.string.baby_tool_tree_name,
-                R.string.baby_tool_tree_desc,
-                R.drawable.ic_baby_files,
-                "tree -L 2",
-                BabyAction.OutputFormat.GENERIC
-            )
-        ));
+        return INSTALLABLE_TOOLS;
     }
 
     /**
@@ -553,87 +564,99 @@ public final class BabyActionCatalog {
     public static final String AGY_LAUNCH_COMMAND =
         "proot-distro login debian --shared-tmp -- /root/.local/bin/agy";
 
+    private static final List<AgentSpec> INSTALLABLE_AGENTS = Collections.unmodifiableList(Arrays.asList(
+        new AgentSpec(
+            AGENT_OPENCODE,
+            R.string.baby_agent_opencode_name,
+            R.string.baby_agent_opencode_desc,
+            R.drawable.ic_baby_terminal,
+            "opencode",
+            // Community native bionic build. One exact .deb is downloaded and
+            // checked against a pinned SHA-256, then installed through the
+            // package manager so its dependencies are resolved (a bare
+            // low-level install can leave unmet dependencies that make
+            // every later install fail). The downloaded file is always
+            // cleaned up, a failed check says the installer is out of date,
+            // and the finished install is smoke-tested. The old installer
+            // registered hope2333.github.io as a permanent apt source with
+            // signature checks turned off (trusted=yes); this command never
+            // writes a source list and drops that source if a previous
+            // install left it behind. The build is aarch64-only; other
+            // phones stop before the download.
+            "deb=\"$PREFIX/tmp/opencode_2.3.2_aarch64.deb\""
+                + " && trap 'unlink \"$deb\" 2>/dev/null || true' EXIT"
+                + " && if dpkg-query -W hope2333-mirrorlist >/dev/null 2>&1 ; then dpkg --remove hope2333-mirrorlist; fi"
+                + " && for f in hope2333-bootstrap.list hope2333.list; do"
+                + " if [ -f \"$PREFIX/etc/apt/sources.list.d/$f\" ]; then"
+                + " unlink \"$PREFIX/etc/apt/sources.list.d/$f\"; fi; done"
+                + " && case \"$(uname -m)\" in aarch64) ;; *)"
+                + " echo 'OpenCode for Termux Baby is only available on aarch64 phones.'; exit 1 ;; esac"
+                + " && mkdir -p \"$PREFIX/tmp\""
+                + " && curl -fsSL https://hope2333.github.io/repo/Termux/apt/opencode_2.3.2_aarch64.deb"
+                + " -o \"$deb\""
+                + " && { echo '0f90b68ae3492ea7f1318e34f9d29a516a90c8d6a60a95c321e32b4fd226cedf"
+                + "  '\"$deb\" | sha256sum -c - || { echo 'This installer is out of date."
+                + " Please update Termux Baby and try again.'; exit 1; }; }"
+                + " && pkg install -y -o Dpkg::Options::=--force-confdef"
+                + " -o Dpkg::Options::=--force-confold \"$deb\""
+                + " && { opencode --version || { echo 'OpenCode was installed but does not start.'; exit 1; }; }",
+            "opencode"
+        ),
+        new AgentSpec(
+            AGENT_CLAUDE,
+            R.string.baby_agent_claude_name,
+            R.string.baby_agent_claude_desc,
+            R.drawable.ic_baby_sparkle,
+            "claude",
+            // Pinned: 2.1.113 and later ship native binaries only, with none for
+            // Android. 2.1.112 is the last release that runs on Node (cli.js).
+            npmAgentSetup(" ripgrep") + " && npm install -g @anthropic-ai/claude-code@2.1.112"
+                + " && { claude --version || { echo 'Claude Code was installed but does not start.';"
+                + " exit 1; }; }",
+            // Prefer the Termux ripgrep package over the bundled glibc binary, and keep
+            // the auto-updater from replacing the pinned release with one that cannot run.
+            "DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0 claude"
+        ),
+        new AgentSpec(
+            AGENT_GEMINI,
+            R.string.baby_agent_gemini_name,
+            R.string.baby_agent_gemini_desc,
+            R.drawable.ic_baby_explore,
+            "gemini",
+            npmAgentSetup("") + " && npm install -g @google/gemini-cli",
+            "gemini"
+        ),
+        new AgentSpec(
+            AGENT_AGY,
+            R.string.baby_agent_agy_name,
+            R.string.baby_agent_agy_desc,
+            R.drawable.ic_baby_cards,
+            "agy",
+            AGY_INSTALL_COMMAND,
+            // Same as the installed wrapper, plus --shared-tmp (proot-distro's
+            // documented option) so files attached from the phone, which live in
+            // $PREFIX/tmp, are visible to agy as /tmp inside Debian.
+            AGY_LAUNCH_COMMAND
+        )
+    ));
+
+    private static final List<BabyAction.TokenNote> TOKEN_NOTES_PKG_INSTALL =
+        Collections.unmodifiableList(Arrays.asList(
+            new BabyAction.TokenNote("pkg", R.string.baby_token_pkg),
+            new BabyAction.TokenNote("install", R.string.baby_token_pkg_install),
+            new BabyAction.TokenNote("-y", R.string.baby_token_yes)));
+    private static final List<BabyAction.TokenNote> TOKEN_NOTES_CURL =
+        Collections.singletonList(new BabyAction.TokenNote("curl", R.string.baby_token_curl));
+    private static final List<BabyAction.TokenNote> TOKEN_NOTES_NPM =
+        Collections.singletonList(new BabyAction.TokenNote("npm", R.string.baby_token_npm));
+
     /**
      * Returns the CLI AI agents offered in the Tool Installer sheet.
      * Native Termux routes come first; Antigravity (proot) is last.
      */
     @NonNull
     public static List<AgentSpec> getInstallableAgents() {
-        return Collections.unmodifiableList(Arrays.asList(
-            new AgentSpec(
-                AGENT_OPENCODE,
-                R.string.baby_agent_opencode_name,
-                R.string.baby_agent_opencode_desc,
-                R.drawable.ic_baby_terminal,
-                "opencode",
-                // Community native bionic build. One exact .deb is downloaded and
-                // checked against a pinned SHA-256, then installed through the
-                // package manager so its dependencies are resolved (a bare
-                // low-level install can leave unmet dependencies that make
-                // every later install fail). The downloaded file is always
-                // cleaned up, a failed check says the installer is out of date,
-                // and the finished install is smoke-tested. The old installer
-                // registered hope2333.github.io as a permanent apt source with
-                // signature checks turned off (trusted=yes); this command never
-                // writes a source list and drops that source if a previous
-                // install left it behind. The build is aarch64-only; other
-                // phones stop before the download.
-                "deb=\"$PREFIX/tmp/opencode_2.3.2_aarch64.deb\""
-                    + " && trap 'unlink \"$deb\" 2>/dev/null || true' EXIT"
-                    + " && if dpkg-query -W hope2333-mirrorlist >/dev/null 2>&1 ; then dpkg --remove hope2333-mirrorlist; fi"
-                    + " && for f in hope2333-bootstrap.list hope2333.list; do"
-                    + " if [ -f \"$PREFIX/etc/apt/sources.list.d/$f\" ]; then"
-                    + " unlink \"$PREFIX/etc/apt/sources.list.d/$f\"; fi; done"
-                    + " && case \"$(uname -m)\" in aarch64) ;; *)"
-                    + " echo 'OpenCode for Termux Baby is only available on aarch64 phones.'; exit 1 ;; esac"
-                    + " && mkdir -p \"$PREFIX/tmp\""
-                    + " && curl -fsSL https://hope2333.github.io/repo/Termux/apt/opencode_2.3.2_aarch64.deb"
-                    + " -o \"$deb\""
-                    + " && { echo '0f90b68ae3492ea7f1318e34f9d29a516a90c8d6a60a95c321e32b4fd226cedf"
-                    + "  '\"$deb\" | sha256sum -c - || { echo 'This installer is out of date."
-                    + " Please update Termux Baby and try again.'; exit 1; }; }"
-                    + " && pkg install -y -o Dpkg::Options::=--force-confdef"
-                    + " -o Dpkg::Options::=--force-confold \"$deb\""
-                    + " && { opencode --version || { echo 'OpenCode was installed but does not start.'; exit 1; }; }",
-                "opencode"
-            ),
-            new AgentSpec(
-                AGENT_CLAUDE,
-                R.string.baby_agent_claude_name,
-                R.string.baby_agent_claude_desc,
-                R.drawable.ic_baby_sparkle,
-                "claude",
-                // Pinned: 2.1.113 and later ship native binaries only, with none for
-                // Android. 2.1.112 is the last release that runs on Node (cli.js).
-                npmAgentSetup(" ripgrep") + " && npm install -g @anthropic-ai/claude-code@2.1.112"
-                    + " && { claude --version || { echo 'Claude Code was installed but does not start.';"
-                    + " exit 1; }; }",
-                // Prefer the Termux ripgrep package over the bundled glibc binary, and keep
-                // the auto-updater from replacing the pinned release with one that cannot run.
-                "DISABLE_AUTOUPDATER=1 USE_BUILTIN_RIPGREP=0 claude"
-            ),
-            new AgentSpec(
-                AGENT_GEMINI,
-                R.string.baby_agent_gemini_name,
-                R.string.baby_agent_gemini_desc,
-                R.drawable.ic_baby_explore,
-                "gemini",
-                npmAgentSetup("") + " && npm install -g @google/gemini-cli",
-                "gemini"
-            ),
-            new AgentSpec(
-                AGENT_AGY,
-                R.string.baby_agent_agy_name,
-                R.string.baby_agent_agy_desc,
-                R.drawable.ic_baby_cards,
-                "agy",
-                AGY_INSTALL_COMMAND,
-                // Same as the installed wrapper, plus --shared-tmp (proot-distro's
-                // documented option) so files attached from the phone, which live in
-                // $PREFIX/tmp, are visible to agy as /tmp inside Debian.
-                AGY_LAUNCH_COMMAND
-            )
-        ));
+        return INSTALLABLE_AGENTS;
     }
 
     /**
@@ -646,27 +669,19 @@ public final class BabyActionCatalog {
         if (command == null) return Collections.emptyList();
         String c = command.trim();
         if (c.startsWith("pkg install")) {
-            return Arrays.asList(
-                new BabyAction.TokenNote("pkg", R.string.baby_token_pkg),
-                new BabyAction.TokenNote("install", R.string.baby_token_pkg_install),
-                new BabyAction.TokenNote("-y", R.string.baby_token_yes));
+            return TOKEN_NOTES_PKG_INSTALL;
         }
         if (c.startsWith("pkg update") || c.startsWith("pkg upgrade")) {
             return getTokenNotes("recipe_update");
         }
         if (c.startsWith("python3")) {
-            return Arrays.asList(
-                new BabyAction.TokenNote("python3", R.string.baby_token_python3),
-                new BabyAction.TokenNote("-c", R.string.baby_token_python_c),
-                new BabyAction.TokenNote("'print(式)'", R.string.baby_token_python_expr));
+            return TOKEN_NOTES_PYTHON;
         }
         if (c.startsWith("curl")) {
-            return Collections.singletonList(
-                new BabyAction.TokenNote("curl", R.string.baby_token_curl));
+            return TOKEN_NOTES_CURL;
         }
         if (c.startsWith("npm")) {
-            return Collections.singletonList(
-                new BabyAction.TokenNote("npm", R.string.baby_token_npm));
+            return TOKEN_NOTES_NPM;
         }
         return Collections.emptyList();
     }
@@ -982,9 +997,8 @@ public final class BabyActionCatalog {
      * <p>This is a mistake-catcher for beginners pasting commands, not a
      * sandbox: it errs on the side of asking.</p>
      */
-    @NonNull
-    public static java.util.List<String> defaultDangerPatterns() {
-        return java.util.Arrays.asList(
+    private static final java.util.List<String> DEFAULT_DANGER_PATTERNS =
+        Collections.unmodifiableList(Arrays.asList(
             "rm", "unlink", "rmdir", "shred", "truncate", "mkfs", "dd", "tee",
             "shutdown", "reboot", "poweroff", "halt",
             "pkg uninstall", "pkg remove", "pkg rem", "pkg del", "pkg rm",
@@ -992,7 +1006,11 @@ public final class BabyActionCatalog {
             "apt-get remove", "apt-get purge", "apt-get autoremove",
             "dpkg -r", "dpkg -p", "dpkg --remove", "dpkg --purge",
             "sed -i", "-delete"
-        );
+        ));
+
+    @NonNull
+    public static java.util.List<String> defaultDangerPatterns() {
+        return DEFAULT_DANGER_PATTERNS;
     }
 
     // ---------------------------------------------------------------------
@@ -1080,6 +1098,18 @@ public final class BabyActionCatalog {
     private static final java.util.Set<String> RECURSIVE_OWNERSHIP_COMMANDS =
         new java.util.HashSet<>(Arrays.asList("chmod", "chown", "chgrp"));
 
+    private static final java.util.Set<String> VETTED_CATALOG_COMMANDS;
+    static {
+        java.util.Set<String> vetted = new java.util.HashSet<>();
+        for (AgentSpec agent : INSTALLABLE_AGENTS) {
+            vetted.add(agent.installCommand);
+        }
+        for (ToolSpec tool : INSTALLABLE_TOOLS) {
+            if (tool.tryCommand != null) vetted.add(tool.tryCommand);
+        }
+        VETTED_CATALOG_COMMANDS = Collections.unmodifiableSet(vetted);
+    }
+
     /**
      * Catalog commands that are known good by construction: the agent
      * installers are shipped constants that legitimately use cleanup and
@@ -1087,15 +1117,7 @@ public final class BabyActionCatalog {
      * check. Anything typed or edited, even by one character, is assessed.
      */
     private static boolean isVettedCatalogCommand(@NonNull String command) {
-        String trimmed = command.trim();
-        for (AgentSpec agent : getInstallableAgents()) {
-            if (agent.installCommand.equals(trimmed)) return true;
-        }
-        // The shipped "try it" commands of the installable tools (some are python3 -c one-liners).
-        for (ToolSpec tool : getInstallableTools()) {
-            if (tool.tryCommand != null && tool.tryCommand.equals(trimmed)) return true;
-        }
-        return false;
+        return VETTED_CATALOG_COMMANDS.contains(command.trim());
     }
 
     /**
@@ -1117,6 +1139,40 @@ public final class BabyActionCatalog {
         }
     }
 
+    private static final class TemplateMatcher {
+        final String[] pieces;
+        final boolean pythonCalc;
+        final String skeleton;
+
+        TemplateMatcher(@NonNull String[] pieces, boolean pythonCalc, @NonNull String skeleton) {
+            this.pieces = pieces;
+            this.pythonCalc = pythonCalc;
+            this.skeleton = skeleton;
+        }
+    }
+
+    private static final List<TemplateMatcher> TEMPLATE_MATCHERS;
+    static {
+        List<TemplateMatcher> matchers = new ArrayList<>();
+        java.util.Set<String> seenTemplates = new java.util.HashSet<>();
+        List<BabyAction> all = new ArrayList<>(HOME_ACTIONS.size() + HELPER_RECIPES.size());
+        all.addAll(HOME_ACTIONS);
+        all.addAll(HELPER_RECIPES);
+        for (BabyAction action : all) {
+            String template = action.commandTemplate;
+            if (template == null || !action.requiresUserInput() || !seenTemplates.add(template)) {
+                continue;
+            }
+            boolean calc = isPythonCalcTemplate(template);
+            String[] pieces = splitOnPlaceholders(template);
+            String skeleton = calc
+                ? "python3 -c x x"
+                : template.replace(PLACEHOLDER_ARG, "x").replace(PLACEHOLDER_GLOB_ARG, "x");
+            matchers.add(new TemplateMatcher(pieces, calc, skeleton));
+        }
+        TEMPLATE_MATCHERS = Collections.unmodifiableList(matchers);
+    }
+
     /**
      * When {@code command} is exactly a catalog template whose only variable
      * parts are properly shell-quoted arguments, returns the template with
@@ -1126,22 +1182,17 @@ public final class BabyActionCatalog {
      */
     @Nullable
     private static String templateSkeleton(@NonNull String command) {
-        List<BabyAction> all = new ArrayList<>(getHomeActions());
-        all.addAll(getHelperRecipes());
-        for (BabyAction action : all) {
-            String template = action.commandTemplate;
-            if (template == null || !action.requiresUserInput()) continue;
-            if (isPythonCalcTemplate(template)) {
+        for (TemplateMatcher matcher : TEMPLATE_MATCHERS) {
+            String[] pieces = matcher.pieces;
+            if (matcher.pythonCalc) {
                 // The evaluator script is shipped, vetted content; only its
                 // quoted argument varies.
-                String[] calcPieces = splitOnPlaceholders(template);
-                int end = skipQuotedArg(command, calcPieces[0].length());
-                if (command.startsWith(calcPieces[0]) && end == command.length()) {
-                    return "python3 -c x x";
+                int end = skipQuotedArg(command, pieces[0].length());
+                if (command.startsWith(pieces[0]) && end == command.length()) {
+                    return matcher.skeleton;
                 }
                 continue;
             }
-            String[] pieces = splitOnPlaceholders(template);
             int pos = 0;
             boolean ok = command.startsWith(pieces[0]);
             if (ok) pos = pieces[0].length();
@@ -1151,9 +1202,7 @@ public final class BabyActionCatalog {
                 if (ok) pos += pieces[i].length();
             }
             if (ok && pos == command.length()) {
-                return template
-                    .replace(PLACEHOLDER_ARG, "x")
-                    .replace(PLACEHOLDER_GLOB_ARG, "x");
+                return matcher.skeleton;
             }
         }
         return null;

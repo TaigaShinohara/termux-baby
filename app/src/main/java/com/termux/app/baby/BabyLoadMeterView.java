@@ -24,18 +24,26 @@ public final class BabyLoadMeterView extends View {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private final int colorHigh;
+    private final int colorMedium;
+    private final int colorLow;
+    private final int colorTrack;
     private BabySessionLoad.Level level = BabySessionLoad.Level.IDLE;
 
     public BabyLoadMeterView(Context context) {
-        super(context);
+        this(context, null);
     }
 
     public BabyLoadMeterView(Context context, AttributeSet attrs) {
-        super(context, attrs);
+        this(context, attrs, 0);
     }
 
     public BabyLoadMeterView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
+        colorHigh = ContextCompat.getColor(context, R.color.baby_error);
+        colorMedium = ContextCompat.getColor(context, R.color.baby_warning);
+        colorLow = ContextCompat.getColor(context, R.color.baby_success);
+        colorTrack = ContextCompat.getColor(context, R.color.baby_border);
     }
 
     public void setLevel(@NonNull BabySessionLoad.Level newLevel) {
@@ -52,12 +60,12 @@ public final class BabyLoadMeterView extends View {
     private int colorFor(@NonNull BabySessionLoad.Level level) {
         switch (level) {
             case HIGH:
-                return ContextCompat.getColor(getContext(), R.color.baby_error);
+                return colorHigh;
             case MEDIUM:
-                return ContextCompat.getColor(getContext(), R.color.baby_warning);
+                return colorMedium;
             case LOW:
             default:
-                return ContextCompat.getColor(getContext(), R.color.baby_success);
+                return colorLow;
         }
     }
 
@@ -72,14 +80,13 @@ public final class BabyLoadMeterView extends View {
         float radius = barWidth / 2f;
         int lit = litBars(level);
         int litColor = colorFor(level);
-        int trackColor = ContextCompat.getColor(getContext(), R.color.baby_border);
 
         for (int i = 0; i < BARS; i++) {
             // Heights climb 45% -> 70% -> 100% of the view.
             float barHeight = height * (0.45f + 0.275f * i);
             float left = i * (barWidth + gap);
             rect.set(left, height - barHeight, left + barWidth, height);
-            paint.setColor(i < lit ? litColor : trackColor);
+            paint.setColor(i < lit ? litColor : colorTrack);
             canvas.drawRoundRect(rect, radius, radius, paint);
         }
     }

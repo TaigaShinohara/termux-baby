@@ -53,7 +53,33 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
         }
     }
 
-    private final List<BabyAction> allRecipes;
+    private static final class RecipeItem {
+        final BabyAction action;
+        final String title;
+        final String subtitle;
+        final String previewText;
+        final String contentDescription;
+        final String titleLower;
+        final String subLower;
+        final String previewLower;
+        final List<BabyAction.TokenNote> tokenNotes;
+
+        RecipeItem(@NonNull Context ctx, @NonNull BabyAction action) {
+            this.action = action;
+            this.title = ctx.getString(action.titleResId);
+            this.subtitle = ctx.getString(action.subtitleResId);
+            this.previewText = BabyActionCatalog.localizePlaceholders(
+                ctx, BabyActionCatalog.getDisplayCommandPreview(action));
+            this.contentDescription = title + ". " + subtitle + ". " + previewText;
+            Locale locale = Locale.getDefault();
+            this.titleLower = title.toLowerCase(locale);
+            this.subLower = subtitle.toLowerCase(locale);
+            this.previewLower = previewText.toLowerCase(Locale.US);
+            this.tokenNotes = BabyActionCatalog.getTokenNotes(action.id);
+        }
+    }
+
+    private final List<RecipeItem> allRecipes;
     private final OnRecipeSelectedListener listener;
     private final RecipeAdapter adapter;
     private final TextView emptyView;
@@ -86,7 +112,7 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
     ) {
         super(context, R.style.ThemeOverlay_TermuxBaby_BottomSheetDialog);
         this.listener = listener;
-        this.allRecipes = buildCatalog();
+        this.allRecipes = buildCatalog(context);
 
         View root = LayoutInflater.from(context).inflate(R.layout.sheet_baby_helper, null);
         setContentView(root);
@@ -105,7 +131,7 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
             listener.onNoteRequested();
         });
 
-        adapter = new RecipeAdapter(this::handleRecipeClick, listener::onPinsChanged);
+        adapter = new RecipeAdapter(context, this::handleRecipeClick, listener::onPinsChanged);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         recyclerView.setAdapter(adapter);
 
@@ -151,24 +177,21 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
     }
 
     private void applyFilter() {
-        List<BabyAction> filtered = new ArrayList<>();
+        List<RecipeItem> filtered = new ArrayList<>();
         String queryLower = searchQuery.toLowerCase(Locale.getDefault());
-        Context ctx = getContext();
 
-        for (BabyAction action : allRecipes) {
-            if (selectedCategory != BabyAction.Category.ALL && action.category != selectedCategory) {
+        for (RecipeItem item : allRecipes) {
+            if (selectedCategory != BabyAction.Category.ALL && item.action.category != selectedCategory) {
                 continue;
             }
             if (!queryLower.isEmpty()) {
-                String title = ctx.getString(action.titleResId).toLowerCase(Locale.getDefault());
-                String sub = ctx.getString(action.subtitleResId).toLowerCase(Locale.getDefault());
-                String preview = BabyActionCatalog.localizePlaceholders(
-                    ctx, BabyActionCatalog.getDisplayCommandPreview(action)).toLowerCase(Locale.US);
-                if (!title.contains(queryLower) && !sub.contains(queryLower) && !preview.contains(queryLower)) {
+                if (!item.titleLower.contains(queryLower)
+                    && !item.subLower.contains(queryLower)
+                    && !item.previewLower.contains(queryLower)) {
                     continue;
                 }
             }
-            filtered.add(action);
+            filtered.add(item);
         }
 
         adapter.submitList(filtered);
@@ -184,20 +207,24 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
      * card — a catalog row promises a real command.
      */
     @NonNull
-    private static List<BabyAction> buildCatalog() {
-        List<BabyAction> all = new ArrayList<>();
+    private static List<RecipeItem> buildCatalog(@NonNull Context ctx) {
+        List<RecipeItem> all = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (String id : BabyActionCatalog.getCurriculumIds()) {
             BabyAction action = BabyActionCatalog.findById(id);
             if (action != null && action.commandTemplate != null && seen.add(action.id)) {
-                all.add(action);
+                all.add(new RecipeItem(ctx, action));
             }
         }
         for (BabyAction action : BabyActionCatalog.getHomeActions()) {
-            if (action.commandTemplate != null && seen.add(action.id)) all.add(action);
+            if (action.commandTemplate != null && seen.add(action.id)) {
+                all.add(new RecipeItem(ctx, action));
+            }
         }
         for (BabyAction action : BabyActionCatalog.getHelperRecipes()) {
-            if (action.commandTemplate != null && seen.add(action.id)) all.add(action);
+            if (action.commandTemplate != null && seen.add(action.id)) {
+                all.add(new RecipeItem(ctx, action));
+            }
         }
         return all;
     }
@@ -395,16 +422,18 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
             void onClick(@NonNull BabyAction action);
         }
 
-        private final List<BabyAction> items = new ArrayList<>();
+        private final List<RecipeItem> items = new ArrayList<>();
+        private final java.util.Set<String> pinnedIds;
         private final OnClick onClick;
         private final Runnable pinsChanged;
 
-        RecipeAdapter(@NonNull OnClick onClick, @NonNull Runnable pinsChanged) {
+        RecipeAdapter(@NonNull Context ctx, @NonNull OnClick onClick, @NonNull Runnable pinsChanged) {
+            this.pinnedIds = new java.util.HashSet<>(BabyPreferences.getPinnedIds(ctx));
             this.onClick = onClick;
             this.pinsChanged = pinsChanged;
         }
 
-        void submitList(@NonNull List<BabyAction> newItems) {
+        void submitList(@NonNull List<RecipeItem> newItems) {
             items.clear();
             items.addAll(newItems);
             notifyDataSetChanged();
@@ -420,52 +449,57 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
 
         @Override
         public void onBindViewHolder(@NonNull RecipeViewHolder holder, int position) {
-            BabyAction action = items.get(position);
+            RecipeItem item = items.get(position);
+            BabyAction action = item.action;
             Context ctx = holder.itemView.getContext();
             holder.icon.setImageResource(action.iconResId);
-            String title = ctx.getString(action.titleResId);
-            String sub = ctx.getString(action.subtitleResId);
-            holder.title.setText(title);
-            holder.subtitle.setText(sub);
-            String previewText = BabyActionCatalog.localizePlaceholders(
-                ctx, BabyActionCatalog.getDisplayCommandPreview(action));
-            holder.commandPreview.setText(previewText);
+            holder.title.setText(item.title);
+            holder.subtitle.setText(item.subtitle);
+            holder.commandPreview.setText(item.previewText);
             // TalkBack reads the title, the explanation AND the command itself:
             // the command is the thing being learned.
-            holder.itemView.setContentDescription(title + ". " + sub + ". " + previewText);
+            holder.itemView.setContentDescription(item.contentDescription);
             holder.itemView.setOnClickListener(v -> onClick.onClick(action));
 
-            java.util.List<BabyAction.TokenNote> notes =
-                BabyActionCatalog.getTokenNotes(action.id);
-            holder.meanings.removeAllViews();
+            if (!action.id.equals(holder.populatedNotesActionId)) {
+                holder.meanings.removeAllViews();
+                holder.populatedNotesActionId = null;
+            }
             holder.meanings.setVisibility(View.GONE);
-            if (notes.isEmpty()) {
+            if (item.tokenNotes.isEmpty()) {
                 holder.meaningButton.setVisibility(View.GONE);
+                holder.meaningButton.setOnClickListener(null);
             } else {
                 holder.meaningButton.setVisibility(View.VISIBLE);
-                for (BabyAction.TokenNote note : notes) {
-                    TextView line = new TextView(ctx);
-                    line.setText(BabyActionCatalog.localizePlaceholders(ctx, note.token)
-                        + " — " + ctx.getString(note.meaningResId));
-                    line.setTextAppearance(ctx, R.style.TextAppearance_Baby_Body);
-                    line.setPadding(0, Math.round(3 * ctx.getResources().getDisplayMetrics().density), 0,
-                        Math.round(3 * ctx.getResources().getDisplayMetrics().density));
-                    holder.meanings.addView(line);
-                }
                 holder.meaningButton.setOnClickListener(v -> {
                     boolean show = holder.meanings.getVisibility() != View.VISIBLE;
+                    if (show && !action.id.equals(holder.populatedNotesActionId)) {
+                        holder.meanings.removeAllViews();
+                        int vPad = Math.round(3 * ctx.getResources().getDisplayMetrics().density);
+                        for (BabyAction.TokenNote note : item.tokenNotes) {
+                            TextView line = new TextView(ctx);
+                            line.setText(BabyActionCatalog.localizePlaceholders(ctx, note.token)
+                                + " — " + ctx.getString(note.meaningResId));
+                            line.setTextAppearance(ctx, R.style.TextAppearance_Baby_Body);
+                            line.setPadding(0, vPad, 0, vPad);
+                            holder.meanings.addView(line);
+                        }
+                        holder.populatedNotesActionId = action.id;
+                    }
                     holder.meanings.setVisibility(show ? View.VISIBLE : View.GONE);
                 });
             }
 
-            boolean pinned = BabyPreferences.getPinnedIds(ctx).contains(action.id);
+            boolean pinned = pinnedIds.contains(action.id);
             holder.pinButton.setText(pinned ? R.string.baby_catalog_unpin : R.string.baby_catalog_pin);
             holder.pinButton.setOnClickListener(v -> {
                 List<String> ids = BabyPreferences.getPinnedIds(ctx);
                 if (ids.contains(action.id)) {
                     ids.remove(action.id);
+                    pinnedIds.remove(action.id);
                 } else {
                     ids.add(action.id);
+                    pinnedIds.add(action.id);
                 }
                 BabyPreferences.setPinnedIds(ctx, ids);
                 int adapterPosition = holder.getAdapterPosition();
@@ -490,6 +524,8 @@ public final class BabyCommandHelperSheet extends BottomSheetDialog {
         final TextView pinButton;
         final TextView meaningButton;
         final LinearLayout meanings;
+        @Nullable
+        String populatedNotesActionId;
 
         RecipeViewHolder(@NonNull View itemView) {
             super(itemView);

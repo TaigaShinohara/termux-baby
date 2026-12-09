@@ -3,12 +3,11 @@ package com.termux.app.baby;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -188,12 +187,71 @@ final class BabyProcessTree {
 
     @Nullable
     private static Proc readProc(@NonNull String name) {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-            new FileInputStream(new File("/proc/" + name + "/stat")), StandardCharsets.UTF_8))) {
-            return parseStat(reader.readLine());
+        return readProc(new File("/proc/" + name + "/stat"), new byte[1024]);
+    }
+
+    @Nullable
+    private static Proc readProc(@NonNull File statFile, @NonNull byte[] buffer) {
+        return parseStat(readFileLine(statFile, buffer));
+    }
+
+    /**
+     * Reads the first line of a small /proc file using a caller-supplied byte
+     * buffer to avoid allocating a BufferedReader/InputStreamReader per PID.
+     */
+    @Nullable
+    static String readFileLine(@NonNull File file, @NonNull byte[] buffer) {
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = buffer;
+            int total = 0;
+            int count;
+            while ((count = in.read(buf, total, buf.length - total)) > 0) {
+                for (int i = total, end = total + count; i < end; i++) {
+                    if (buf[i] == '\n') {
+                        return new String(buf, 0, i, StandardCharsets.UTF_8);
+                    }
+                }
+                total += count;
+                if (total == buf.length) {
+                    if (buf.length >= 64 * 1024) break;
+                    buf = Arrays.copyOf(buf, buf.length * 2);
+                }
+            }
+            return total == 0 ? null : new String(buf, 0, total, StandardCharsets.UTF_8);
         } catch (Throwable gone) {
             return null;
         }
+    }
+
+    /** Parses a signed base-10 integer in {@code s[start..end)} without allocating a substring. */
+    static int parseIntRange(@NonNull String s, int start, int end) {
+        long value = parseLongRange(s, start, end);
+        if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+            throw new NumberFormatException("int overflow");
+        }
+        return (int) value;
+    }
+
+    /** Parses a signed base-10 long in {@code s[start..end)} without allocating a substring. */
+    static long parseLongRange(@NonNull String s, int start, int end) {
+        if (start >= end) throw new NumberFormatException("empty");
+        int i = start;
+        boolean negative = false;
+        char first = s.charAt(i);
+        if (first == '-') {
+            negative = true;
+            i++;
+        } else if (first == '+') {
+            i++;
+        }
+        if (i >= end) throw new NumberFormatException("sign only");
+        long value = 0;
+        for (; i < end; i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') throw new NumberFormatException("non-digit");
+            value = value * 10 + (c - '0');
+        }
+        return negative ? -value : value;
     }
 
     /** Parses one /proc/pid/stat line; null when it is malformed. */
@@ -204,12 +262,42 @@ final class BabyProcessTree {
             int open = stat.indexOf(' ');
             int closeParen = stat.lastIndexOf(')');
             if (open <= 0 || closeParen < 0 || closeParen + 2 >= stat.length()) return null;
-            int pid = Integer.parseInt(stat.substring(0, open).trim());
+            int pidStart = 0;
+            int pidEnd = open;
+            while (pidStart < pidEnd && stat.charAt(pidStart) <= ' ') pidStart++;
+            while (pidEnd > pidStart && stat.charAt(pidEnd - 1) <= ' ') pidEnd--;
+            int pid = parseIntRange(stat, pidStart, pidEnd);
             // After "(comm) ": [0]=state(3) [1]=ppid(4) ... [19]=starttime(22)
-            String[] fields = stat.substring(closeParen + 2).split(" ");
-            if (fields.length < 20) return null;
-            return new Proc(
-                pid, Integer.parseInt(fields[1]), fields[0].charAt(0), Long.parseLong(fields[19]));
+            int pos = closeParen + 2;
+            int len = stat.length();
+            int fieldIndex = 0;
+            char state = 0;
+            int ppid = 0;
+            long startTime = 0;
+            boolean hasState = false;
+            boolean hasPpid = false;
+            boolean hasStartTime = false;
+            while (pos <= len && fieldIndex <= 19) {
+                int space = stat.indexOf(' ', pos);
+                int end = space < 0 ? len : space;
+                if (fieldIndex == 0) {
+                    if (end <= pos) return null;
+                    state = stat.charAt(pos);
+                    hasState = true;
+                } else if (fieldIndex == 1) {
+                    ppid = parseIntRange(stat, pos, end);
+                    hasPpid = true;
+                } else if (fieldIndex == 19) {
+                    startTime = parseLongRange(stat, pos, end);
+                    hasStartTime = true;
+                    break;
+                }
+                if (space < 0) break;
+                pos = space + 1;
+                fieldIndex++;
+            }
+            if (!hasState || !hasPpid || !hasStartTime) return null;
+            return new Proc(pid, ppid, state, startTime);
         } catch (Throwable malformed) {
             return null;
         }
@@ -220,10 +308,11 @@ final class BabyProcessTree {
         Map<Integer, Proc> all = new HashMap<>();
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return all;
+        byte[] buffer = new byte[1024];
         for (File entry : entries) {
             String name = entry.getName();
             if (name.isEmpty() || !Character.isDigit(name.charAt(0))) continue;
-            Proc proc = readProc(name);
+            Proc proc = readProc(new File(entry, "stat"), buffer);
             if (proc != null) all.put(proc.pid, proc);
         }
         return all;
