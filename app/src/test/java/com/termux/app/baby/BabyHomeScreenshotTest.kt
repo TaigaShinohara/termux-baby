@@ -54,6 +54,31 @@ class BabyHomeScreenshotTest {
     }
 
     @Test
+    @Config(qualifiers = "ja-w320dp-h640dp")
+    fun narrowHome_keepsOneCardPerRowAndOnlyDistinctHints() {
+        val host = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val activity = host.get()
+        activity.setTheme(R.style.Theme_TermuxBaby_Onboarding)
+        host.setup()
+        val root = LayoutInflater.from(activity).inflate(R.layout.view_baby_home, null, false)
+        activity.setContentView(root)
+        controller = BabyModeController(activity, root, object : BabyModeController.HostCallbacks {
+            override fun onSwitchToProMode(optionalCommandToRun: String?) {}
+            override fun onOpenSettings() {}
+        }).also { it.showBabyHome() }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val grid = root.findViewById<LinearLayout>(R.id.baby_action_grid)
+        val cards = mutableListOf<View>()
+        collectCards(grid, cards)
+        assertEquals(6, cards.size)
+        assertEquals(cards.size, grid.childCount)
+        assertEquals(2, cards.count { it.findViewById<View>(R.id.baby_card_subtitle).visibility == View.VISIBLE })
+        assertEquals(1, cards.count { it.findViewById<View>(R.id.baby_card_recommended_badge).visibility == View.VISIBLE })
+        cards.forEach { assertEquals(View.VISIBLE, it.findViewById<View>(R.id.baby_card_command).visibility) }
+    }
+
+    @Test
     fun babyHome_rendersPinnedCardsWithCommandsAndCta() {
         val activityController = Robolectric.buildActivity(AppCompatActivity::class.java)
         val activity = activityController.get()

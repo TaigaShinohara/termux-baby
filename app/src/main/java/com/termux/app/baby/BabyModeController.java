@@ -112,12 +112,12 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             }
         };
 
-    private final View headerRow;
-    private View statusBadge;
+    private final View statusBadge;
     private boolean needsRepair;
     private final ImageView statusIconView;
     private final TextView statusTextView;
     private final LinearLayout gridContainer;
+    private int gridColumns;
     private final View homeEmptyView;
     private final View nextSection;
     private final View nextCardRoot;
@@ -206,11 +206,18 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         this.executor = runSessions.executor;
         this.runSessionRegistry = runSessions.registry;
 
-        this.headerRow = babyHomeRoot.findViewById(R.id.baby_home_header_row);
         this.statusBadge = babyHomeRoot.findViewById(R.id.baby_home_status_badge);
         this.statusIconView = babyHomeRoot.findViewById(R.id.baby_home_status_icon);
         this.statusTextView = babyHomeRoot.findViewById(R.id.baby_home_status_text);
         this.gridContainer = babyHomeRoot.findViewById(R.id.baby_action_grid);
+        // Termux handles rotation and multi-window resizing without recreation.
+        gridContainer.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL && gridColumns != homeColumnCount()) {
+                gridContainer.post(() -> {
+                    if (gridContainer.isAttachedToWindow() && gridColumns != homeColumnCount()) buildGrid();
+                });
+            }
+        });
         this.homeEmptyView = babyHomeRoot.findViewById(R.id.baby_home_empty);
         this.nextSection = babyHomeRoot.findViewById(R.id.baby_next_section);
         this.nextCardRoot = babyHomeRoot.findViewById(R.id.baby_next_card);
@@ -1092,6 +1099,12 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         return items;
     }
 
+    private int homeColumnCount() {
+        // Two 149dp cards, a 12dp gap and 20dp gutters.
+        android.content.res.Configuration config = activity.getResources().getConfiguration();
+        return config.screenWidthDp < 350 || config.fontScale > 1.25f ? 1 : 2;
+    }
+
     private void buildGrid() {
         gridContainer.removeAllViews();
         List<GridItem> items = resolvePinnedItems();
@@ -1101,7 +1114,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         float density = activity.getResources().getDisplayMetrics().density;
         LayoutInflater inflater = LayoutInflater.from(activity);
 
-        for (int rowStart = 0; rowStart < items.size(); rowStart += 2) {
+        gridColumns = homeColumnCount();
+        for (int rowStart = 0; rowStart < items.size(); rowStart += gridColumns) {
             LinearLayout row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setBaselineAligned(false);
@@ -1110,7 +1124,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             if (rowStart > 0) rowParams.topMargin = Math.round(12 * density);
             row.setLayoutParams(rowParams);
 
-            for (int col = 0; col < 2; col++) {
+            for (int col = 0; col < gridColumns; col++) {
                 int index = rowStart + col;
                 if (index >= items.size()) {
                     // Keep the surviving card at half width on an odd row.
@@ -1122,10 +1136,10 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
                 GridItem item = items.get(index);
                 View cardView = inflater.inflate(R.layout.item_baby_action_card, row, false);
                 LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                if (col == 0) {
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                if (gridColumns == 2 && col == 0) {
                     cardParams.setMarginEnd(Math.round(6 * density));
-                } else {
+                } else if (gridColumns == 2) {
                     cardParams.setMarginStart(Math.round(6 * density));
                 }
                 cardView.setLayoutParams(cardParams);
@@ -1164,7 +1178,20 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         boolean directRunnable;
         if (item.action != null) {
             title = activity.getString(item.action.titleResId);
-            subtitle = activity.getString(item.action.subtitleResId);
+            // Keep context that changes the decision (e.g. what an update does).
+            // The catalog retains every description for browsing and search.
+            switch (item.id) {
+                case BabyActionCatalog.ACTION_SEE_FILES:
+                case BabyActionCatalog.ACTION_CHECK_NETWORK:
+                case BabyActionCatalog.ACTION_TRY_PYTHON:
+                case "recipe_pwd":
+                case "recipe_mkdir":
+                case "recipe_date":
+                    subtitle = "";
+                    break;
+                default:
+                    subtitle = activity.getString(item.action.subtitleResId);
+            }
             if (item.action.commandTemplate != null) {
                 command = BabyActionCatalog.localizePlaceholders(
                     activity, BabyActionCatalog.getDisplayCommandPreview(item.action));
@@ -1220,6 +1247,8 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
 
         boolean isNextToLearn = item.action != null
             && item.id.equals(findNextToLearnId());
+        card.setStrokeColor(ContextCompat.getColor(activity,
+            isNextToLearn ? R.color.baby_primary : R.color.baby_border));
         if (mastered) {
             badgeView.setText(R.string.baby_card_mastered);
             badgeView.setVisibility(View.VISIBLE);
@@ -1257,7 +1286,9 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         }
 
         card.setContentDescription(title + (command != null ? ". " + command : "")
-            + (subtitle.isEmpty() ? "" : ". " + subtitle));
+            + (subtitle.isEmpty() ? "" : ". " + subtitle)
+            + (badgeView.getVisibility() == View.VISIBLE && index >= 0 ? ". " + badgeView.getText() : "")
+            + (lastRow.getVisibility() == View.VISIBLE ? ". " + lastResultView.getText() : ""));
         card.setOnClickListener(v -> {
             if (!isEasyInteractive()) return;
             if (!acceptCardTap(item.id)) return;
@@ -1584,23 +1615,18 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void updateStatusBadge() {
-        // The header row is a preparing banner only: once the environment
-        // is ready it leaves the home entirely (no permanent greeting noise
-        // on a shortcut surface).
-        headerRow.setVisibility(environmentReady ? View.GONE : View.VISIBLE);
-        if (statusBadge != null) {
-            boolean tappable = !environmentReady && needsRepair;
-            // setOnClickListener() makes the view clickable: set it first.
-            statusBadge.setOnClickListener(tappable ? v -> {
-                if (isEasyInteractive()) hostCallbacks.onRepairRequested();
-            } : null);
-            statusBadge.setClickable(tappable);
-            // >= 48dp touch target only while it is a button (round-4 L-3).
-            statusBadge.setMinimumHeight(tappable
-                ? Math.round(48 * activity.getResources().getDisplayMetrics().density) : 0);
-            statusBadge.setContentDescription(tappable
-                ? activity.getString(R.string.baby_r4_status_needs_repair_desc) : null);
-        }
+        statusBadge.setVisibility(environmentReady ? View.GONE : View.VISIBLE);
+        boolean tappable = !environmentReady && needsRepair;
+        // setOnClickListener() makes the view clickable: set it first.
+        statusBadge.setOnClickListener(tappable ? v -> {
+            if (isEasyInteractive()) hostCallbacks.onRepairRequested();
+        } : null);
+        statusBadge.setClickable(tappable);
+        // >= 48dp touch target only while it is a button (round-4 L-3).
+        statusBadge.setMinimumHeight(tappable
+            ? Math.round(48 * activity.getResources().getDisplayMetrics().density) : 0);
+        statusBadge.setContentDescription(tappable
+            ? activity.getString(R.string.baby_r4_status_needs_repair_desc) : null);
         if (!environmentReady) {
             statusTextView.setText(needsRepair
                 ? R.string.baby_r3_status_needs_repair : R.string.baby_home_status_preparing);

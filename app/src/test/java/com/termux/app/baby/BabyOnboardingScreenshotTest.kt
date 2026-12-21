@@ -47,6 +47,15 @@ class BabyOnboardingScreenshotTest {
         assertEquals(BabyOnboardingPagerAdapter.PAGE_HOOK, pager.currentItem)
         assertFalse(BabyPreferences.isOnboardingCompleted(activity))
 
+        val sample = root.findViewById<View>(R.id.onboarding_sample_card)
+        assertFalse(sample.isClickable)
+        assertFalse(sample.isFocusable)
+        val files = BabyActionCatalog.findById(BabyActionCatalog.ACTION_SEE_FILES)!!
+        assertEquals(
+            BabyActionCatalog.getDisplayCommandPreview(files),
+            sample.findViewById<android.widget.TextView>(R.id.baby_card_command).text.toString()
+        )
+
         val golden = File("src/test/screenshots/baby_onboarding_page1.png")
         golden.parentFile?.mkdirs()
         root.captureRoboImage(golden)

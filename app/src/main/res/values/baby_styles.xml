@@ -97,6 +97,12 @@
         <item name="strokeWidth">1.5dp</item>
     </style>
 
+    <!-- Rows share the sheet surface. Keep the card ripple for tappable rows. -->
+    <style name="Widget.Baby.SheetRow" parent="Widget.Baby.ActionCard">
+        <item name="strokeWidth">0dp</item>
+        <item name="cardCornerRadius">0dp</item>
+    </style>
+
     <!-- Button Styles -->
     <style name="Widget.Baby.PrimaryButton" parent="Widget.MaterialComponents.Button">
         <item name="cornerRadius">28dp</item>
@@ -141,6 +147,10 @@
     <style name="Widget.Baby.Chip" parent="Widget.MaterialComponents.Chip.Choice">
         <item name="chipCornerRadius">20dp</item>
         <item name="chipMinHeight">36dp</item>
+        <item name="ensureMinTouchTargetSize">true</item>
+        <item name="checkedIconVisible">true</item>
+        <item name="checkedIcon">@drawable/ic_baby_check</item>
+        <item name="checkedIconTint">@color/baby_primary</item>
         <item name="chipStrokeWidth">1dp</item>
         <item name="chipStrokeColor">@color/baby_border</item>
         <item name="chipBackgroundColor">@color/baby_surface_subtle</item>

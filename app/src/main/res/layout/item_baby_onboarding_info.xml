@@ -72,54 +72,11 @@
             android:lineSpacingExtra="4dp"
             android:textSize="15sp" />
 
-        <!-- A real home card, shown on page 1: the promise ("every card
-             shows its command") is demonstrated, not just described. -->
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.Baby.ActionCard"
+        <include
+            android:id="@+id/onboarding_sample_card"
+            layout="@layout/item_baby_action_card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-
-                    android:lineBreakWordStyle="phrase"
-
-                    tools:targetApi="33"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="@string/baby_action_files_title"
-                    android:textAppearance="@style/TextAppearance.Baby.Title" />
-
-                <TextView
-
-                    android:lineBreakWordStyle="phrase"
-
-                    tools:targetApi="33"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="ls -la --color=never"
-                    android:textAppearance="@style/TextAppearance.Baby.Code" />
-
-                <TextView
-
-                    android:lineBreakWordStyle="phrase"
-
-                    tools:targetApi="33"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:text="@string/baby_action_files_sub"
-                    android:textAppearance="@style/TextAppearance.Baby.Caption" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
+            android:layout_marginTop="24dp" />
     </LinearLayout>
-
 </ScrollView>
