@@ -217,6 +217,21 @@ public class BabyOnboardingPagerAdapter extends PagerAdapter {
         titleView.setText(R.string.baby_onboarding_p1_title);
         bodyView.setText(R.string.baby_onboarding_p1_body);
         heroIcon.setImageResource(R.drawable.ic_baby_terminal);
+
+        View sample = view.findViewById(R.id.onboarding_sample_card);
+        sample.setClickable(false);
+        sample.setFocusable(false);
+        BabyAction files = BabyActionCatalog.findById(BabyActionCatalog.ACTION_SEE_FILES);
+        if (files == null) {
+            sample.setVisibility(View.GONE);
+            return;
+        }
+        ((ImageView) sample.findViewById(R.id.baby_card_icon)).setImageResource(files.iconResId);
+        ((TextView) sample.findViewById(R.id.baby_card_title)).setText(files.titleResId);
+        TextView command = sample.findViewById(R.id.baby_card_command);
+        command.setText(BabyActionCatalog.getDisplayCommandPreview(files));
+        command.setTextColor(ContextCompat.getColor(mContext, R.color.baby_text_secondary));
+        command.setVisibility(View.VISIBLE);
     }
 
     private void bindChoicePage(@NonNull View view) {

@@ -7,10 +7,9 @@
     <string name="baby_settings_cd">Open settings</string>
 
     <!-- Baby Home -->
-    <string name="baby_home_greeting">What shall we do?</string>
     <string name="baby_home_status_ready">Ready</string>
     <string name="baby_home_status_preparing">Getting ready…</string>
-    <string name="baby_home_find_action_cd">Find an action using plain words</string>
+    <string name="baby_home_find_action_cd">Search the command catalog</string>
     <string name="baby_home_recommended_badge">Try this first</string>
 
     <!-- 6 Core Action Cards -->
@@ -18,22 +17,22 @@
     <string name="baby_action_files_sub">Your folders</string>
 
     <string name="baby_action_install_title">Install Tools</string>
-    <string name="baby_action_install_sub">Add tools that let you do more, like Python</string>
+    <string name="baby_action_install_sub">Add Python and more</string>
 
-    <string name="baby_action_network_title">Check you are online</string>
+    <string name="baby_action_network_title">Check connection</string>
     <string name="baby_action_network_sub">Test online</string>
 
     <string name="baby_action_note_title">Quick Note</string>
     <string name="baby_action_note_sub">Save a memo</string>
 
-    <string name="baby_action_device_title">Free space on this phone</string>
-    <string name="baby_action_device_sub">How much more fits, and what phone this is</string>
+    <string name="baby_action_device_title">Check storage</string>
+    <string name="baby_action_device_sub">Includes device type</string>
 
     <string name="baby_action_python_title">Calculate with Python</string>
     <string name="baby_action_python_sub">Type a sum, get the answer</string>
 
     <!-- Friendly Runner Sheet -->
-    <string name="baby_runner_running">Working on it…</string>
+    <string name="baby_runner_running">Running…</string>
     <string name="baby_runner_done">All done!</string>
     <string name="baby_runner_error_title">Something went wrong</string>
     <string name="baby_runner_show_details">Show raw output</string>
@@ -61,8 +60,8 @@
     <string name="baby_device_kind_x64">64-bit PC</string>
     <string name="baby_device_kind_x86">32-bit PC</string>
     <string name="baby_summary_update_done">The tool catalog is up to date</string>
-    <string name="baby_runner_raw_show">See the raw output</string>
-    <string name="baby_runner_raw_hide">Hide the raw output</string>
+    <string name="baby_runner_raw_show">Show output</string>
+    <string name="baby_runner_raw_hide">Hide output</string>
     <string name="baby_summary_python_hello">Python ran your first message successfully!</string>
     <string name="baby_summary_python_missing">Python is not installed yet. Tap below to install it with one tap.</string>
     <string name="baby_summary_install_done">%1$s is ready to use!</string>
@@ -91,8 +90,8 @@
     <string name="baby_helper_command_preview">Runs: %1$s</string>
 
     <!-- Command Helper Recipes -->
-    <string name="baby_recipe_pwd_title">See the folder you are in</string>
-    <string name="baby_recipe_pwd_sub">Show where you are right now</string>
+    <string name="baby_recipe_pwd_title">Current folder</string>
+    <string name="baby_recipe_pwd_sub">Show the full path</string>
     <string name="baby_recipe_mkdir_title">Create a new folder</string>
     <string name="baby_recipe_mkdir_sub">Make a folder in your home directory</string>
     <string name="baby_recipe_mkdir_hint">Folder name (e.g. photos)</string>
@@ -183,17 +182,17 @@
     <string name="baby_onboarding_progress_cd">Step %1$d of %2$d</string>
 
     <!-- Page 1: Hook -->
-    <string name="baby_onboarding_p1_title">A terminal that teaches you commands as you tap</string>
-    <string name="baby_onboarding_p1_body">Every card shows its real command. Tap and it runs as-is — and little by little, you learn the commands themselves.</string>
+    <string name="baby_onboarding_p1_title">Learn commands with cards</string>
+    <string name="baby_onboarding_p1_body">Tap a card on Home to run the command it shows.</string>
 
     <!-- Page 2: 3-Choice Goal Selector -->
     <string name="baby_onboarding_p2_title">What would you like to try first?</string>
-    <string name="baby_onboarding_choice_1">Try Python &amp; helpful tools</string>
-    <string name="baby_onboarding_choice_2">Check my files &amp; device easily</string>
-    <string name="baby_onboarding_choice_3">Not sure yet — just looking around</string>
-    <string name="baby_onboarding_praise_1">Great choice! Coding on your phone is super fun.</string>
-    <string name="baby_onboarding_praise_2">Nice! Keeping things tidy is a great place to start.</string>
-    <string name="baby_onboarding_praise_3">That\'s totally fine! Take your time and explore.</string>
+    <string name="baby_onboarding_choice_1">Try Python and other tools</string>
+    <string name="baby_onboarding_choice_2">Check files and storage</string>
+    <string name="baby_onboarding_choice_3">Explore</string>
+    <string name="baby_onboarding_praise_1">Try a calculation with Python.</string>
+    <string name="baby_onboarding_praise_2">Start by checking your files.</string>
+    <string name="baby_onboarding_praise_3">Start with everyday commands.</string>
 
     <!-- Page 3: Match Declaration -->
     <string name="baby_onboarding_p3_title">Termux Baby is made for you</string>
@@ -287,9 +286,9 @@
     <string name="baby_token_python_c">Run the calculation or command written next</string>
     <string name="baby_token_python_expr">Calculate the expression and show the answer (safe math only)</string>
     <!-- Easy Mode redesign: home, cards, runner, catalog -->
-    <string name="baby_home_next_title">Next to learn</string>
-    <string name="baby_home_add_custom">Add your own command</string>
-    <string name="baby_home_find_action">Open the command catalog</string>
+    <string name="baby_home_next_title">Try next</string>
+    <string name="baby_home_add_custom">Add a command</string>
+    <string name="baby_home_find_action">Command catalog</string>
     <string name="baby_card_mastered">Learned</string>
     <string name="baby_card_running">Running…</string>
     <string name="baby_card_install_command">pkg install …</string>
@@ -309,22 +308,22 @@
     <string name="baby_custom_unsafe">This command cannot be added for safety</string>
     <string name="baby_custom_empty">Please enter a name and a command</string>
     <string name="baby_custom_confirm_run">Run this saved command?\n\n%1$s</string>
-    <string name="baby_runner_tokens_title">What the parts mean (tap one)</string>
-    <string name="baby_runner_type_myself">Type it myself in the terminal</string>
+    <string name="baby_runner_tokens_title">Tap a part for its meaning</string>
+    <string name="baby_runner_type_myself">Type in terminal</string>
     <string name="baby_runner_run_in_terminal">Run in terminal</string>
     <string name="baby_runner_output_title">Result (as shown)</string>
     <string name="baby_catalog_note">Write a note</string>
     <string name="baby_catalog_pin">Pin</string>
     <string name="baby_catalog_unpin">Unpin</string>
-    <string name="baby_catalog_meanings">What the parts mean</string>
+    <string name="baby_catalog_meanings">Part meanings</string>
     <string name="baby_installer_agent_command_note">Installed by a command (shown in full on the run screen)</string>
 
-    <string name="baby_onboarding_try_title">Try running one, right now</string>
-    <string name="baby_onboarding_try_body">This is a real command. Tap the button and it really runs.</string>
+    <string name="baby_onboarding_try_title">Try a command</string>
+    <string name="baby_onboarding_try_body">Run the command to see the result below.</string>
     <string name="baby_onboarding_try_run">Run it</string>
     <string name="baby_onboarding_try_running">Running…</string>
-    <string name="baby_onboarding_try_done">That is what running a command means. Home works the same way.</string>
-    <string name="baby_onboarding_try_python_next">Python itself installs in one tap from "Install tools" on Home. Here, just feel one command run.</string>
+    <string name="baby_onboarding_try_done">You can do this on Home too.</string>
+    <string name="baby_onboarding_try_python_next">To add Python, open Install Tools on Home.</string>
     <string name="baby_keepalive_title">Keep working with the screen off?</string>
     <string name="baby_keepalive_message">Long jobs like Claude Code can stall when the screen turns off. Turn on "keep awake" to keep them running (it uses more battery; you can turn it off from the notification). You may also be asked to allow background use.</string>
     <string name="baby_keepalive_enable">Turn on</string>

@@ -42,19 +42,10 @@
                 android:paddingBottom="16dp"
                 android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/baby_home_greeting"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/baby_home_greeting"
-                    android:textAppearance="@style/TextAppearance.Baby.Headline" />
-
                 <LinearLayout
                     android:id="@+id/baby_home_status_badge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
                     android:background="@drawable/baby_badge_bg"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
@@ -169,7 +160,7 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/baby_add_custom_button"
-                style="@style/Widget.Baby.SecondaryButton"
+                style="@style/Widget.Baby.TextButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"

@@ -6,7 +6,7 @@
     <color name="baby_surface">#FFFFFF</color>
     <color name="baby_surface_subtle">#ECF2F0</color>
 
-    <color name="baby_primary">#1F7D68</color>
+    <color name="baby_primary">#196F5D</color>
     <color name="baby_on_primary">#FFFFFF</color>
     <color name="baby_primary_container">#E1F3EE</color>
     <color name="baby_on_primary_container">#10483B</color>
@@ -15,13 +15,13 @@
     <color name="baby_text_secondary">#556268</color>
     <color name="baby_border">#DDE5E2</color>
 
-    <color name="baby_success">#1F7D68</color>
+    <color name="baby_success">#196F5D</color>
     <color name="baby_success_container">#E1F3EE</color>
 
-    <color name="baby_warning">#A6630D</color>
+    <color name="baby_warning">#8C5107</color>
     <color name="baby_warning_container">#FDF3E3</color>
 
-    <color name="baby_error">#C94A4A</color>
+    <color name="baby_error">#B23636</color>
     <color name="baby_error_container">#FDECEC</color>
 
     <color name="baby_code_bg">#EEF3F1</color>

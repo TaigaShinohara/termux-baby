@@ -105,6 +105,8 @@ class BabySheetScreenshotTest {
         summary.visibility = View.VISIBLE
         root.findViewById<TextView>(R.id.runner_raw_output_text).text =
             "memo.txt\nphotos/\nDownloads/"
+        root.findViewById<TextView>(R.id.runner_primary_button).setText(R.string.baby_runner_close)
+        root.findViewById<View>(R.id.runner_secondary_button).visibility = View.VISIBLE
         // Finished state: the sheet offers the graduation row now.
         val graduation = root.findViewById<View>(R.id.runner_graduation_row)
         graduation.visibility = View.VISIBLE
@@ -117,6 +119,7 @@ class BabySheetScreenshotTest {
     @Test
     fun helperRow_meaningsExpandUnderTheRow() {
         val root = inflate(R.layout.item_baby_helper_recipe)
+        root.findViewById<ImageView>(R.id.recipe_icon).setImageResource(R.drawable.ic_baby_files)
         root.findViewById<TextView>(R.id.recipe_title)
             .setText(R.string.baby_action_files_title)
         root.findViewById<TextView>(R.id.recipe_subtitle)
