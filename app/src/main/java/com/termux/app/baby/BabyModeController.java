@@ -112,8 +112,7 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
             }
         };
 
-    private final View headerRow;
-    private View statusBadge;
+    private final View statusBadge;
     private boolean needsRepair;
     private final ImageView statusIconView;
     private final TextView statusTextView;
@@ -207,7 +206,6 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
         this.executor = runSessions.executor;
         this.runSessionRegistry = runSessions.registry;
 
-        this.headerRow = babyHomeRoot.findViewById(R.id.baby_home_header_row);
         this.statusBadge = babyHomeRoot.findViewById(R.id.baby_home_status_badge);
         this.statusIconView = babyHomeRoot.findViewById(R.id.baby_home_status_icon);
         this.statusTextView = babyHomeRoot.findViewById(R.id.baby_home_status_text);
@@ -1617,23 +1615,18 @@ public final class BabyModeController implements BabyCommandRunnerSheet.RunSessi
     }
 
     private void updateStatusBadge() {
-        // The header row is a preparing banner only: once the environment
-        // is ready it leaves the home entirely (no permanent greeting noise
-        // on a shortcut surface).
-        headerRow.setVisibility(environmentReady ? View.GONE : View.VISIBLE);
-        if (statusBadge != null) {
-            boolean tappable = !environmentReady && needsRepair;
-            // setOnClickListener() makes the view clickable: set it first.
-            statusBadge.setOnClickListener(tappable ? v -> {
-                if (isEasyInteractive()) hostCallbacks.onRepairRequested();
-            } : null);
-            statusBadge.setClickable(tappable);
-            // >= 48dp touch target only while it is a button (round-4 L-3).
-            statusBadge.setMinimumHeight(tappable
-                ? Math.round(48 * activity.getResources().getDisplayMetrics().density) : 0);
-            statusBadge.setContentDescription(tappable
-                ? activity.getString(R.string.baby_r4_status_needs_repair_desc) : null);
-        }
+        statusBadge.setVisibility(environmentReady ? View.GONE : View.VISIBLE);
+        boolean tappable = !environmentReady && needsRepair;
+        // setOnClickListener() makes the view clickable: set it first.
+        statusBadge.setOnClickListener(tappable ? v -> {
+            if (isEasyInteractive()) hostCallbacks.onRepairRequested();
+        } : null);
+        statusBadge.setClickable(tappable);
+        // >= 48dp touch target only while it is a button (round-4 L-3).
+        statusBadge.setMinimumHeight(tappable
+            ? Math.round(48 * activity.getResources().getDisplayMetrics().density) : 0);
+        statusBadge.setContentDescription(tappable
+            ? activity.getString(R.string.baby_r4_status_needs_repair_desc) : null);
         if (!environmentReady) {
             statusTextView.setText(needsRepair
                 ? R.string.baby_r3_status_needs_repair : R.string.baby_home_status_preparing);

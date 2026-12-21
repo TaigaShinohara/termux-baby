@@ -47,7 +47,7 @@
 
     <!-- Output Formatter Friendly Summaries -->
     <string name="baby_summary_files_empty">No files here yet. Try creating a Quick Note!</string>
-    <string name="baby_summary_files_count">Found %1$d items in your home folder.</string>
+    <string name="baby_summary_files_count">%1$d in your home folder</string>
     <string name="baby_summary_network_online">You are connected to the internet.</string>
     <string name="baby_summary_network_online_ms">Connected to the internet (response %1$s ms).</string>
     <string name="baby_summary_network_offline">It looks like you are offline. Please check Wi-Fi or mobile data.</string>

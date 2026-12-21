@@ -47,7 +47,7 @@
 
     <!-- Output Formatter Friendly Summaries -->
     <string name="baby_summary_files_empty">まだファイルはありません。「メモを書く」で最初の一つを作ってみましょう！</string>
-    <string name="baby_summary_files_count">ホームフォルダに %1$d 件の項目があります。</string>
+    <string name="baby_summary_files_count">%1$d 件（ホーム）</string>
     <string name="baby_summary_network_online">インターネットにつながっています。</string>
     <string name="baby_summary_network_online_ms">インターネットにつながっています（応答 %1$s ms）。</string>
     <string name="baby_summary_network_offline">インターネットにつながっていないようです。Wi-Fiや通信を確認してみてください。</string>
