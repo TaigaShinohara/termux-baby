@@ -19,6 +19,9 @@ local.properties
 
 # Signing files
 .signing/
+.local/
+*.keystore
+*.jks
 
 # Intellij
 .idea/
