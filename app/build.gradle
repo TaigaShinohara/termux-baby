@@ -49,8 +49,8 @@ android {
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
-        versionCode 118
-        versionName "0.118.0"
+        versionCode 124
+        versionName "0.118.6"
 
         if (appVersionCode) {
             if (!(appVersionCode ==~ /[1-9][0-9]{0,8}/) || appVersionCode.toLong() > 2100000000L)
@@ -94,9 +94,26 @@ android {
         alias: System.getenv("TERMUX_RELEASE_KEY_ALIAS"),
         keyPassword: System.getenv("TERMUX_RELEASE_KEY_PASSWORD")
     ]
+    def localSigningFile = rootProject.file('.local/signing.properties')
+    def localKeyFile = rootProject.file('.local/termux-baby.keystore')
+    if (!releaseSigning.values().any { it } && (localSigningFile.exists() || localKeyFile.exists())) {
+        if (!localSigningFile.isFile() || !localKeyFile.isFile())
+            throw new GradleException('Restore both Termux Baby signing files from 1Password.')
+        def props = new Properties()
+        localSigningFile.withInputStream { props.load(it) }
+        releaseSigning = [file: localKeyFile.absolutePath, storePassword: props.getProperty('storePassword'),
+                          alias: props.getProperty('keyAlias'), keyPassword: props.getProperty('keyPassword')]
+    }
     def hasReleaseSigning = releaseSigning.values().every { it }
     if (releaseSigning.values().any { it } && !hasReleaseSigning) {
         throw new GradleException("Provide all four Termux Baby release signing variables.")
+    }
+    if (hasReleaseSigning) {
+        def keyStore = java.security.KeyStore.getInstance(file(releaseSigning.file), releaseSigning.storePassword.toCharArray())
+        def cert = keyStore.getCertificate(releaseSigning.alias)
+        def fingerprint = cert == null ? '' : java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded).encodeHex().toString()
+        if (fingerprint != 'd8bd766d89db9e850499781c08049b819e247ef2e6bef47a5249d7846ea9c345')
+            throw new GradleException('Termux Baby release signing certificate does not match the dedicated key.')
     }
 
     signingConfigs {

@@ -19,6 +19,14 @@ Release workflow requires repository secrets `TERMUX_RELEASE_KEYSTORE_BASE64`,
 `TERMUX_RELEASE_STORE_PASSWORD`, `TERMUX_RELEASE_KEY_ALIAS`, and
 `TERMUX_RELEASE_KEY_PASSWORD`.
 
+The dedicated release certificate SHA-256 is
+`d8bd766d89db9e850499781c08049b819e247ef2e6bef47a5249d7846ea9c345`.
+Restore `termux-baby.keystore` and `signing.properties` under `.local/` from
+the 1Password Developer item `termux-baby / Android署名 / 現役`. The properties
+contain `storePassword`, `keyAlias`, and `keyPassword`; the two passwords are
+the item's credential. Gradle checks the certificate before signing release
+APKs. Keep these files out of Git.
+
 Termux Baby uses the same Android package and shared user ID as upstream
 Termux. Android requires matching signatures for updates and compatible
 plugins. Before moving from upstream Termux or a debug build to a release
